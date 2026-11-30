@@ -249,6 +249,7 @@ export const cookoutAuth = Config.String("COOKOUT_AUTH").pipe(Config.withDefault
 export const cookoutSession = Config.String("COOKOUT_SESSION").pipe(Config.withDefault(""));
 
 export { isWakeRun, wakeRunVariable } from "./lib/server/wake-run.ts";
+export { type OidcEnvironment, oidcEnvironment } from "./lib/server/oidc.ts";
 
 /**
  * `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`: the proxy every CLI verb but `serve` sends `http://` and `https://`

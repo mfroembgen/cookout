@@ -144,6 +144,9 @@ export const identityRoutes: readonly Route<Caller | Storage | Secrets | Identit
  */
 export const openIdentityRoutes: typeof openLoginRoutes = [...openLoginRoutes, ...openLinkRoutes];
 
+export { oidcRoutes } from "./lib/server/oidc-routes.ts";
+export { type OidcSettings, oidcSettingsFor, withOidcSignIn } from "./lib/server/oidc-settings.ts";
+
 /**
  * The request limit of the client address a request to one of the no-token routes comes from (`Limits` provides it),
  * and the step that takes one request from it; a fresh setup link while the store has no admin, and a login link made

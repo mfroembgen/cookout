@@ -15,6 +15,7 @@ import { cookoutServer } from "../../../cli/server.ts";
 import { createCookoutClient } from "../../../sdk/index.ts";
 
 const FIRST_PARAMETER = 0;
+type TestOidc = Parameters<typeof cookoutServer>[typeof FIRST_PARAMETER]["oidc"];
 
 type SeededLoginAlert = Parameters<Storage["Service"]["recordLoginAlert"]>[typeof FIRST_PARAMETER];
 
@@ -64,6 +65,8 @@ export class TestCookout extends Context.Service<TestCookout, TestCookoutService
 
 export type TestCookoutOptions = {
   readonly storage?: StorageKind;
+  readonly sqlitePath?: string;
+  readonly oidc?: TestOidc;
   readonly secrets?: "test" | "live";
   readonly assets?: "failing-removes" | "first-remove-fails";
   readonly maxIdleExpiry?: string;
@@ -196,6 +199,7 @@ function bootOn(options: TestCookoutOptions): Effect.Effect<Boot, never, Scope.S
         const server = cookoutServer({
           behindFly: Predicate.isNotUndefined(options.flyAppName),
           host: "127.0.0.1",
+          oidc: options.oidc,
           port: 0,
           publicUrl: options.publicUrl ?? "",
         });

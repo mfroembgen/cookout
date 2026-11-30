@@ -118,3 +118,9 @@ export const domainLayers = Layer.mergeAll(
 );
 
 export { BoardUrl, boardUrlLayer, triggerCallerLive } from "./live-routes.ts";
+export {
+  type OidcSettings,
+  oidcRoutes,
+  oidcSettingsFor,
+  withOidcSignIn,
+} from "../../../identities/server.ts";

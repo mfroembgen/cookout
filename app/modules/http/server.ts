@@ -48,6 +48,7 @@ interface Serving extends Listen {
   readonly webFolder?: string;
   readonly publicUrl?: string;
   readonly behindFly?: boolean;
+  readonly transformIndex?: ((html: string) => string) | undefined;
 }
 
 interface ServedRoutes<Needs, OpenNeeds> {
@@ -101,7 +102,7 @@ function withAbsolutePreview(html: string, publicUrl: string): string {
 
 function indexPage(
   webFolder: string,
-  publicUrl: string,
+  { publicUrl = "", transformIndex = Function.identity }: Serving,
 ): Effect.Effect<HttpServerResponse.HttpServerResponse, Refusal, WebNeeds> {
   if (publicUrl === "") {
     return webFile(webFolder, "/", ["index.html"]);
@@ -110,13 +111,13 @@ function indexPage(
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const html = yield* fs.readFileString(path.join(webFolder, "index.html"));
-    return HttpServerResponse.text(withAbsolutePreview(html, publicUrl), { contentType: "text/html" });
+    return HttpServerResponse.text(transformIndex(withAbsolutePreview(html, publicUrl)), { contentType: "text/html" });
   }).pipe(Effect.catchTag("PlatformError", () => Effect.fail(notFound("GET", "/"))));
 }
 
-function webRoutesIn(webFolder: string, publicUrl: string): readonly Route<WebNeeds>[] {
+function webRoutesIn(webFolder: string, serving: Serving): readonly Route<WebNeeds>[] {
   return [
-    { handle: () => indexPage(webFolder, publicUrl), method: "GET", path: "/" },
+    { handle: () => indexPage(webFolder, serving), method: "GET", path: "/" },
     {
       handle: ({ file = "" }) => webFile(webFolder, `/assets/${file}`, ["assets", file]),
       method: "GET",
@@ -126,10 +127,10 @@ function webRoutesIn(webFolder: string, publicUrl: string): readonly Route<WebNe
   ];
 }
 
-function webRoutes({ publicUrl = "", webFolder }: Serving): readonly Route<WebNeeds>[] {
-  return Option.match(Option.fromNullishOr(webFolder), {
+function webRoutes(serving: Serving): readonly Route<WebNeeds>[] {
+  return Option.match(Option.fromNullishOr(serving.webFolder), {
     onNone: () => [],
-    onSome: (folder) => webRoutesIn(folder, publicUrl),
+    onSome: (folder) => webRoutesIn(folder, serving),
   });
 }
 

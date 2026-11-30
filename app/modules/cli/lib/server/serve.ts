@@ -10,11 +10,30 @@ import {
   Schema,
   String as Str,
 } from "effect";
-import { BoardUrl, boardUrlLayer, domainLayers, openRoutes, routes, triggerCallerLive } from "./route-list.ts";
+import {
+  BoardUrl,
+  boardUrlLayer,
+  domainLayers,
+  oidcRoutes,
+  oidcSettingsFor,
+  openRoutes,
+  routes,
+  triggerCallerLive,
+  withOidcSignIn,
+} from "./route-list.ts";
 import { Command, Flag } from "effect/cli";
+import { CommandFailed, refused } from "./output.ts";
 import type { ServeLayers, ServedStorage } from "./serve-stores.ts";
 import { announced, retiredAdminSettingWarned, storageUnavailable } from "./serve-boot.ts";
-import { behindFly, databasePath, host, port, publicUrl, retiredAdminSetting } from "../../../config/server.ts";
+import {
+  behindFly,
+  databasePath,
+  host,
+  oidcEnvironment,
+  port,
+  publicUrl,
+  retiredAdminSetting,
+} from "../../../config/server.ts";
 import {
   chosenAssetStore,
   otherSecretsKey,
@@ -23,7 +42,7 @@ import {
   servedStorage,
 } from "./serve-stores.ts";
 import { httpServer, serverUrl } from "../../../http/server.ts";
-import { CommandFailed } from "./output.ts";
+import type { OidcSettings } from "./route-list.ts";
 import type { Serving } from "../../../http/server.ts";
 import { requireTokenWithinLimit } from "./gate.ts";
 
@@ -37,15 +56,27 @@ const boardUrlServed = Layer.effectDiscard(
   }),
 );
 
-export const cookoutServer = (serving: Serving) =>
-  Layer.provideMerge(
+interface CookoutServing extends Serving {
+  readonly oidc?: OidcSettings | undefined;
+}
+
+export const cookoutServer = ({ oidc, ...serving }: CookoutServing) => {
+  const signIn = Option.fromUndefinedOr(oidc);
+  const transformIndex = Option.getOrUndefined(Option.map(signIn, withOidcSignIn));
+  const providerRoutes = Option.match(signIn, { onNone: () => [], onSome: oidcRoutes });
+  return Layer.provideMerge(
     boardUrlServed,
-    httpServer(serving, { gated: routes, open: openRoutes }, requireTokenWithinLimit),
+    httpServer(
+      { ...serving, transformIndex },
+      { gated: routes, open: [...openRoutes, ...providerRoutes] },
+      requireTokenWithinLimit,
+    ),
   ).pipe(
     Layer.provideMerge(domainLayers),
     Layer.provideMerge(boardUrlLayer(serving.publicUrl ?? "")),
     Layer.provideMerge(secretsSealed),
   );
+};
 
 function webFolderOf({ webFolder }: ServeLayers): Pick<Serving, "webFolder"> {
   return Option.match(Option.fromNullishOr(webFolder), {
@@ -112,12 +143,28 @@ function failedToStart(
   };
 }
 
+type Cipher = Effect.Success<typeof secretsCipherOrRefuse>;
+const readOidc = Effect.fnUntraced(function* readOidc(board: string, cipher: Cipher) {
+  const environment = yield* oidcEnvironment;
+  const oidc = oidcSettingsFor({ cipher, environment, publicUrl: board });
+  if (environment.issuer !== "" && Option.isNone(oidc)) {
+    const error = {
+      code: "oidc_config_invalid",
+      message:
+        "OIDC requires a valid COOKOUT_OIDC_ISSUER, COOKOUT_PUBLIC_URL, COOKOUT_OIDC_CLIENT_ID and COOKOUT_OIDC_EMAIL_DOMAIN.",
+    };
+    return yield* refused(error);
+  }
+  return oidc;
+});
+
 const startOn = Effect.fnUntraced(function* startOnStorage(
   layers: ServeLayers,
   listen: Omit<Serving, "webFolder">,
   { path, served }: { readonly path: string; readonly served: ServedStorage },
 ) {
   const cipher = yield* secretsCipherOrRefuse;
+  const oidc = yield* readOidc(listen.publicUrl ?? "", cipher);
   yield* Effect.flatMap(Effect.orDie(retiredAdminSetting), retiredAdminSettingWarned);
   const onFly = yield* behindFly;
   const assets = yield* chosenAssetStore(path);
@@ -126,6 +173,7 @@ const startOn = Effect.fnUntraced(function* startOnStorage(
     ...listen,
     ...webFolderOf(layers),
     behindFly: onFly,
+    oidc: Option.getOrUndefined(oidc),
   });
   const services = yield* Layer.build(Layer.provideMerge(server, stores).pipe(Layer.provide(triggerCallerLive))).pipe(
     Effect.catchTags({

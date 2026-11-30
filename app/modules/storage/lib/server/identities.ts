@@ -5,6 +5,7 @@ import type {
   CreateRefusal,
   DeleteIdentityResult,
   IdentityDeletesSection,
+  OidcLinksSection,
 } from "./identity-owners.ts";
 import { Effect, Option, Predicate, Schema } from "effect";
 import { IDENTITY_COLUMNS, IdentityRow, insertIdentity, toIdentity, tokensKeptFor } from "./identity-row.ts";
@@ -17,6 +18,7 @@ import {
   sqlCreateRefusal,
   sqlDeactivations,
   sqlIdentityDeletes,
+  sqlOidcLinks,
 } from "./identity-owners.ts";
 import { memoryDisplayNames, sqlDisplayNames } from "./display-names.ts";
 import { memorySetAdmin, memoryTransfers, sqlSetAdmin, sqlTransfers } from "./identity-admins.ts";
@@ -36,6 +38,7 @@ export type TokenLookup =
 export type IdentitiesSection = DisplayNamesSection &
   IdentityDeletesSection &
   AvatarRemovalsSection &
+  OidcLinksSection &
   ReturnType<typeof sqlTransfers> &
   ReturnType<typeof sqlDeactivations> & {
     readonly createIdentity: (identity: Identity, hash?: TokenHash) => Fails<"created" | CreateRefusal>;
@@ -63,7 +66,7 @@ const revokeTokensOf = (data: MemoryIdentities, name: IdentityName) => {
   }
 };
 
-function createIn(data: MemoryIdentities, identity: Identity, hash: TokenHash | undefined): "created" | CreateRefusal {
+function createIn(data: MemoryIdentities, identity: Identity, hash?: TokenHash): "created" | CreateRefusal {
   const refusal = memoryCreateRefusal(data.identities)(identity);
   if (Option.isSome(refusal)) {
     return refusal.value;
@@ -126,21 +129,49 @@ export const memoryIdentities = (state: MemoryState): MemoryIdentitiesSection =>
   };
   state.lineage.useTokens(data);
   const open = <A>(work: () => A): Fails<A> => Effect.andThen(state.ensureOpen, Effect.sync(work));
+  const findIdentity = (name: IdentityName): Option.Option<Identity> =>
+    Option.fromUndefinedOr(data.identities.get(name));
   const deactivations = deactivationsOf(data);
   const remove = memoryRemoveIdentity(data);
   return {
     ...memoryAvatarRemovals({ avatarsToRemove: data.avatarsToRemove, open }),
     createIdentity: (identity, hash) => open(() => createIn(data, identity, hash)),
+    createOidcHuman: ({ human, linkId, issuer, subject }) =>
+      open(() => {
+        if (Option.isSome(state.oidcLinks.find({ issuer, subject }))) {
+          return "subject_taken" as const;
+        }
+        if (createIn(data, human) !== "created") {
+          return "name_taken" as const;
+        }
+        state.oidcLinks.add({ issuer, linkId, name: human.name, subject });
+        return "created" as const;
+      }),
     deactivateIdentity: (name) => open(() => deactivations.deactivate(name)),
     findIdentity: (name) => data.identities.get(name),
     findIdentityByName: (name) => open(() => data.identities.get(name)),
     findIdentityByTokenHash: (hash) => open(() => lookUp(data, hash)),
+    findOidcHuman: (key) =>
+      open(() =>
+        Option.getOrUndefined(
+          Option.flatMap(state.oidcLinks.find(key), (link) =>
+            Option.map(findIdentity(link.name), (identity) => ({ identity, link })),
+          ),
+        ),
+      ),
     listIdentities: () => open(() => [...data.identities.values()].sort(byName).map((found) => ({ ...found }))),
     ...memoryDisplayNames({ identities: data.identities, open }),
     ...memoryTransfers({ identities: data.identities, open }),
     placeHandler: placeHandlerIn(data),
     reactivateIdentity: (name, hash) => open(() => deactivations.reactivate(name, hash)),
-    removeIdentity: (name, messages) => open(() => remove(name, messages)),
+    removeIdentity: (name, messages) =>
+      open(() => {
+        const result = remove(name, messages);
+        if (result.status === "deleted") {
+          state.oidcLinks.drop(name);
+        }
+        return result;
+      }),
     setAdmin: (name, admin) => open(() => memorySetAdmin(data.identities)(name, admin)),
     tokens: data,
   };
@@ -187,6 +218,7 @@ export const sqlIdentities = (db: SqlDatabase): IdentitiesSection => {
     ...sqlDeactivations(db),
     ...sqlIdentityDeletes(db),
     ...sqlAvatarRemovals(db),
+    ...sqlOidcLinks(db),
     findIdentityByName: (name) =>
       Effect.map(find(name), (row) => Option.getOrUndefined(Option.map(Option.fromUndefinedOr(row), toIdentity))),
     findIdentityByTokenHash: (hash) =>

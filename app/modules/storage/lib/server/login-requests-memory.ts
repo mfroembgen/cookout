@@ -171,13 +171,12 @@ function findCredentialIn(held: Held) {
     );
 }
 
-function issueStraightTo(held: Held) {
+function issueStraightTo(held: Held, { oidcLinks }: MemoryState) {
   return (
-    { credentialHash, host, identity, now, parent }: IssueLoginCredential,
+    { credentialHash, host, identity, now, oidcLink, parent }: IssueLoginCredential,
     publicId: PublicId,
   ): IssuedLoginCredential | undefined =>
-    pipe(
-      identityOf(held, identity),
+    Option.filter(identityOf(held, identity), (found) => oidcLinks.permits(oidcLink, found)).pipe(
       Option.map((found) => {
         held.credentials.set(credentialHash, { identity: found.name, lastUsedAt: now });
         held.lineage.record({
@@ -266,7 +265,7 @@ function memoryLoginRequests({ findIdentity, state }: MemoryLoginRequestsOptions
   const add = addTo(requests);
   const collect = collectFrom(requests, held);
   const findCredential = findCredentialIn(held);
-  const issue = issueStraightTo(held);
+  const issue = issueStraightTo(held, state);
   const sessions = memorySessions(held);
   const lookUp = { check: lookUpIn(held, false), use: lookUpIn(held, true) };
   return {

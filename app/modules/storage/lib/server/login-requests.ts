@@ -2,6 +2,7 @@ import { DateTime, Predicate } from "effect";
 import type { Identity, IdentityName, TokenHash } from "../../../identities/index.ts";
 import type { Fails } from "./errors.ts";
 import type { IsoTime } from "../../../time/index.ts";
+import type { OidcLink } from "./oidc-links.ts";
 import type { PublicId } from "../../../logins/index.ts";
 import type { RequestOrigin } from "./request-origins.ts";
 import { isoTimeOf } from "../../../time/server.ts";
@@ -39,6 +40,7 @@ interface IssueLoginCredential {
   readonly host: string;
   readonly now: IsoTime;
   readonly parent: TokenHash | undefined;
+  readonly oidcLink?: OidcLink | undefined;
 }
 
 interface ApproveLoginRequest {

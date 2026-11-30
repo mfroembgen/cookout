@@ -163,7 +163,7 @@ function tokensKeptFor({ hash, identity }: Keeping): readonly TokenHash[] {
   return NO_TOKENS;
 }
 
-function insertIdentity(db: SqlDatabase): (identity: Identity, hash: TokenHash | undefined) => Fails<void> {
+function insertIdentity(db: SqlDatabase): (identity: Identity, hash?: TokenHash) => Fails<void> {
   return (identity, hash) =>
     Effect.andThen(
       db.run(

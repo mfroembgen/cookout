@@ -2,6 +2,7 @@ import { Alert, Muted } from "../../design-system/content.tsx";
 import type { Session, SessionState, WebLoginState } from "../../board/index.ts";
 import { Button } from "../../design-system/controls.tsx";
 import { CardBody } from "../../design-system/layout.tsx";
+import { OidcChoice } from "./oidc-choice.tsx";
 import type { ReactNode } from "react";
 import type { Refusal } from "../../sdk/index.ts";
 
@@ -34,6 +35,7 @@ export function LoginCards(props: LoginCardsProps): ReactNode {
   const handleApprove = props.session.webLogin.start;
   return (
     <>
+      <OidcChoice />
       <CardBody>
         <Button disabled={shown.status === "starting"} focused onClick={handleApprove}>
           {TEXT.approve}

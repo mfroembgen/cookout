@@ -1,4 +1,4 @@
-import { Array as Arr, Context, Effect, Layer, Ref } from "effect";
+import { Array as Arr, Context, Effect, Layer, Predicate, Ref } from "effect";
 import { AssetStore, StorageUnavailable, diskAssetStore, memoryStorage } from "../../../storage/server.ts";
 import type { FileSystem, Path, Scope } from "effect";
 import {
@@ -30,6 +30,7 @@ type StorageKind = "memory" | "unusable" | "sqlite" | "paused-mid-run" | "deacti
 
 interface BackingOptions {
   readonly storage?: StorageKind;
+  readonly sqlitePath?: string;
   readonly secrets?: "test" | "live";
   readonly triggers?: "receiver" | "scripted";
   readonly assets?: "failing-removes" | "first-remove-fails";
@@ -103,6 +104,9 @@ function withAssets(stores: Layer.Layer<Stores>, assets: BackingOptions["assets"
 }
 
 function storageFor(options: BackingOptions): Effect.Effect<Layer.Layer<Stores>, never, Scope.Scope> {
+  if (Predicate.isNotUndefined(options.sqlitePath)) {
+    return Effect.succeed(sqliteStores(options.sqlitePath));
+  }
   return Effect.flatMap(Layer.build(nodeServices), (node) =>
     Effect.map(Effect.provideContext(storageOf(options.storage), node), (stores) => withAssets(stores, options.assets)),
   );

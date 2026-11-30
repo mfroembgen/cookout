@@ -1,7 +1,7 @@
 import { Effect, Schema } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { NodeHttpClient, NodeServices } from "@effect/platform-node";
-import { builtWebFolder, freshDatabasePath, startServe } from "../../../testing/server.ts";
+import { builtWebFolder, freshDatabasePath, runServe, startServe } from "../../../testing/server.ts";
 import { expect, it } from "@effect/vitest";
 import { secretsLive } from "../../../secrets/server.ts";
 
@@ -12,6 +12,13 @@ interface Fetched {
 }
 
 const OK = 200;
+const EXIT_FAILURE = 1;
+const OIDC = {
+  COOKOUT_OIDC_CLIENT_ID: "test-client",
+  COOKOUT_OIDC_EMAIL_DOMAIN: "EXAMPLE.TEST",
+  COOKOUT_OIDC_ISSUER: "https://id.example.test",
+  COOKOUT_PUBLIC_URL: "https://board.example.test",
+} as const;
 const isRefusal = Schema.is(Schema.Struct({ error: Schema.Struct({ code: Schema.String }) }));
 
 function fetched(url: string): Effect.Effect<Fetched> {
@@ -52,6 +59,27 @@ it.effect("cookout serve serves the built web UI's index.html at / and its asset
 
     expect(page).toStrictEqual({ body: web.indexHtml, contentType: "text/html", status: OK });
     expect(script).toStrictEqual({ body: web.scriptText, contentType: "text/javascript", status: OK });
+  }).pipe(Effect.provide([NodeServices.layer, secretsLive])),
+);
+
+it.effect("cookout serve adds the default OIDC label to the web page when sign-in is configured", () =>
+  Effect.gen(function* labelTheSignIn() {
+    const web = yield* builtWebFolder;
+    const database = yield* freshDatabasePath;
+    const server = yield* startServe({ database, env: OIDC, webFolder: web.folder });
+    const page = yield* fetched(`${server.url}/`);
+
+    expect(page.body).toContain('<meta name="cookout-oidc-label" content="single%20sign-on" />');
+  }).pipe(Effect.provide([NodeServices.layer, secretsLive])),
+);
+
+it.effect("cookout serve refuses a configured OIDC issuer without a valid board URL", () =>
+  Effect.gen(function* refuseInvalidOidc() {
+    const database = yield* freshDatabasePath;
+    const env = { ...OIDC, COOKOUT_PUBLIC_URL: "http://board.example.test" };
+    const result = yield* runServe({ database, env });
+
+    expect(result).toMatchObject({ exitCode: EXIT_FAILURE, stderrJson: { error: { code: "oidc_config_invalid" } } });
   }).pipe(Effect.provide([NodeServices.layer, secretsLive])),
 );
 

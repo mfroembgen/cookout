@@ -272,3 +272,4 @@ export function withoutDatabaseSecret(setting: StorageSetting): (text: string) =
       Str.replaceAll(secret, "<redacted>")(redacted),
     );
 }
+export type { LinkedHuman, OidcLink, OidcSubject } from "./lib/server/oidc-links.ts";

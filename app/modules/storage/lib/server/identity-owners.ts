@@ -78,3 +78,4 @@ export {
 } from "./identity-deletes.ts";
 
 export { type CreateRefusal, memoryCreateRefusal, sqlCreateRefusal };
+export { type OidcLinksSection, sqlOidcLinks } from "./oidc-links.ts";

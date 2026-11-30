@@ -1,9 +1,9 @@
 import { Caller, CredentialSent, issueToken, sessionMade } from "./auth.ts";
-import { Effect, Option } from "effect";
+import { Effect, Option, Predicate } from "effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import type { Identity, Token } from "../../index.ts";
 import type { IdentityChanges, IssuedToken } from "./auth.ts";
-import type { IssuedLoginCredential, StorageUnavailable } from "../../../storage/server.ts";
+import type { IssuedLoginCredential, OidcLink, StorageUnavailable } from "../../../storage/server.ts";
 import { clientAddress, siteCookieOptions } from "../../../http/server.ts";
 import { now, webSessionWhere } from "./login-support.ts";
 import { sessionCookieName, sessionPath, token, whoamiPath } from "../../index.ts";
@@ -37,41 +37,46 @@ const whoamiRoute: Route<Caller> = {
   path: whoamiPath,
 };
 
-type WebSessionNeeds = HttpServerRequest.HttpServerRequest | Secrets | Storage | IdentityChanges;
-
-function announcedWebSession(
-  made: IssuedLoginCredential | undefined,
-  where: string,
-): Effect.Effect<void, never, HttpServerRequest.HttpServerRequest | IdentityChanges> {
-  return Effect.forEach(
-    Option.toArray(Option.fromUndefinedOr(made)),
-    ({ identity, session }) =>
-      Effect.flatMap(clientAddress, (clientIp) =>
-        sessionMade({ clientIp, identity: identity.name, session, sessionKind: "web", where }),
-      ),
-    { concurrency: 1, discard: true },
-  );
+interface WebSessionRequest {
+  readonly clientIp: string;
+  readonly identity: Identity;
+  readonly oidcLink?: OidcLink;
+  readonly userAgent: string | undefined;
 }
 
-function issueWebSession(
-  identity: Identity,
-): Effect.Effect<IssuedToken, Refusal | StorageUnavailable, WebSessionNeeds> {
+interface WebSessionIssuance {
+  readonly issued: IssuedToken;
+  readonly made: IssuedLoginCredential | undefined;
+}
+
+function issueWebSession({
+  clientIp,
+  identity,
+  oidcLink,
+  userAgent,
+}: WebSessionRequest): Effect.Effect<
+  WebSessionIssuance,
+  Refusal | StorageUnavailable,
+  Secrets | Storage | IdentityChanges
+> {
   return Effect.gen(function* issueWebSessionCredential() {
     const storage = yield* Storage;
-    const request = yield* HttpServerRequest.HttpServerRequest;
     const sent = yield* CredentialSent;
     const issued = yield* issueToken;
     const at = yield* now;
-    const where = webSessionWhere(request.headers["user-agent"]);
+    const where = webSessionWhere(userAgent);
     const made = yield* storage.issueLoginCredential({
       credentialHash: issued.hash,
       host: where,
       identity: identity.name,
       now: at,
+      oidcLink,
       parent: Option.getOrUndefined(sent),
     });
-    yield* announcedWebSession(made, where);
-    return issued;
+    if (Predicate.isNotUndefined(made)) {
+      yield* sessionMade({ clientIp, identity: made.identity.name, session: made.session, sessionKind: "web", where });
+    }
+    return { issued, made };
   });
 }
 
@@ -110,7 +115,9 @@ const loginRoute: Route<Caller | Storage | Secrets | IdentityChanges> = signedIn
     if (identity.kind !== "human") {
       return yield* Effect.fail(humanOnly(identity));
     }
-    const issued = yield* issueWebSession(identity);
+    const clientIp = yield* clientAddress;
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const { issued } = yield* issueWebSession({ clientIp, identity, userAgent: request.headers["user-agent"] });
     return { identity, token: issued.token };
   }),
 });
@@ -145,4 +152,4 @@ export const callerRoutes: readonly Route<Caller | Storage | Secrets | IdentityC
   logoutRoute,
 ];
 
-export { signedInRoute };
+export { issueWebSession, signedInRoute };

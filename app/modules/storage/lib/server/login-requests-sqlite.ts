@@ -53,6 +53,11 @@ const INSERT_REQUEST = `INSERT INTO login_requests
 const ISSUE_CREDENTIAL = `INSERT INTO login_credentials (hash, identity_name, host, created_at, last_used_at, expires_at)
   SELECT ?, name, ?, ?, ?, ? FROM identities WHERE name = ?`;
 
+const ISSUE_OIDC_CREDENTIAL = `${ISSUE_CREDENTIAL}
+  AND kind = 'human' AND deactivated = FALSE
+  AND EXISTS (SELECT 1 FROM oidc_links
+    WHERE identity_name = identities.name AND issuer = ? AND subject = ? AND link_id = ?)`;
+
 const requestRow = rowOf(Schema.decodeUnknownEffect(RequestRow));
 function shown(row: RequestRowType): LoginRequest {
   return {
@@ -174,12 +179,18 @@ function collectIn(db: SqlDatabase): LoginRequestsSection["collectLoginRequest"]
 
 function issueStraightIn(db: SqlDatabase): LoginRequestsSection["issueLoginCredential"] {
   const { credential } = sqlQueries(db);
-  return ({ credentialHash, host, identity, now, parent }) =>
+  return ({ credentialHash, host, identity, now, oidcLink, parent }) =>
     Effect.flatMap(newPublicId, (publicId) =>
       db.transaction(
         Effect.gen(function* issueCredential() {
           const expiresAt = loginCredentialExpiry(now);
-          yield* db.run(ISSUE_CREDENTIAL, credentialHash, host, now, now, expiresAt, identity);
+          const fields = [credentialHash, host, now, now, expiresAt, identity] as const;
+          if (Predicate.isUndefined(oidcLink)) {
+            yield* db.run(ISSUE_CREDENTIAL, ...fields);
+          } else {
+            const { issuer, linkId, subject } = oidcLink;
+            yield* db.run(ISSUE_OIDC_CREDENTIAL, ...fields, issuer, subject, linkId);
+          }
           const issued = yield* credential(credentialHash);
           if (Option.isSome(issued)) {
             yield* lineageIn(db).record({
