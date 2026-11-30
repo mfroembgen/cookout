@@ -1,5 +1,5 @@
+import { BellToggle } from "../../design-system/controls.tsx";
 import type { ChannelName } from "../../sdk/index.ts";
-import { PressButton } from "../../design-system/controls.tsx";
 import type { ReactNode } from "react";
 import type { SubscriptionsState } from "../../board/index.ts";
 import { useBoardStore } from "./use-board.ts";
@@ -29,8 +29,11 @@ export function SubscriptionToggle(props: SubscriptionToggleProps): ReactNode {
     calls.setSubscribed(channel, !subscribed, "channel-header");
   }, [calls, channel, subscribed]);
   return (
-    <PressButton disabled={props.state.change.status === "changing"} onClick={handleClick} pressed={subscribed}>
-      {labelOf(subscribed)}
-    </PressButton>
+    <BellToggle
+      disabled={props.state.change.status === "changing"}
+      label={labelOf(subscribed)}
+      onClick={handleClick}
+      pressed={subscribed}
+    />
   );
 }

@@ -60,7 +60,7 @@ function useThreadReader({ me, reading, selected, unread }: ThreadReading): Read
         store.threads.ack(place, id);
       },
       me,
-      messages: threadRead({ acking: false, place, store }),
+      messages: threadRead({ place, store }),
       selection: unread.selection(selected),
       unread,
     }),
@@ -69,4 +69,10 @@ function useThreadReader({ me, reading, selected, unread }: ThreadReading): Read
   return reader;
 }
 
-export { useThreadReader };
+function useThreadPanelReading(reading: ThreadReading): number | null {
+  useThreadReader(reading);
+  const line = reading.unread.newLine(reading.selected.channel, reading.selected.thread);
+  return useSyncExternalStore(line.subscribe, line.snapshot);
+}
+
+export { type ThreadReading, useThreadPanelReading, useThreadReader };

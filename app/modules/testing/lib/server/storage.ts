@@ -1,4 +1,4 @@
-import { Context, Effect, Exit, FileSystem, Layer, Option, Path, Scope, String as Str } from "effect";
+import { Context, Effect, Exit, FileSystem, Layer, Option, Path, Scope } from "effect";
 import type { QueryPlan, ScheduledRun } from "../../../storage/server.ts";
 import {
   Storage,
@@ -10,11 +10,10 @@ import {
   sqliteQueryPlans,
   sqliteStorage,
 } from "../../../storage/server.ts";
-import { fixtureOwnerName, identityFixture, identityName } from "./identities.ts";
-import type { OidcLinkId } from "../../../oidc/index.ts";
+import { fixtureOwnerName, identityFixture } from "./identities.ts";
 import { freshPostgresDatabase } from "./postgres.ts";
-import { isOidcLinkId } from "../../../oidc/index.ts";
 import { layer as nodeServices } from "@effect/platform-node/NodeServices";
+import { testSecretsCipher } from "./secrets-key.ts";
 import { tokenHash } from "../../../identities/index.ts";
 
 interface StorageLayer {
@@ -28,17 +27,25 @@ interface OpenStore {
   readonly storage: Storage["Service"];
 }
 
+const MEMORY_FOLDER = "/dev/shm";
+
 const freshDatabasePath: Effect.Effect<string, never, FileSystem.FileSystem | Path.Path | Scope.Scope> = Effect.gen(
   function* makeDatabasePath() {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const folder = yield* fs.makeTempDirectoryScoped({ prefix: "cookout-sqlite-" });
+    const inMemory = yield* fs.exists(MEMORY_FOLDER);
+    const directory = Option.getOrUndefined(Option.liftPredicate(MEMORY_FOLDER, () => inMemory));
+    const folder = yield* fs.makeTempDirectoryScoped({ directory, prefix: "cookout-sqlite-" });
     return path.join(folder, "cookout.db");
   },
 ).pipe(Effect.orDie);
 
+function testSqliteStorage(path: string): Layer.Layer<Storage, StorageUnavailable, FileSystem.FileSystem> {
+  return sqliteStorage({ cipher: testSecretsCipher, path });
+}
+
 const freshSqliteStorage: Layer.Layer<Storage, StorageUnavailable> = Layer.unwrap(
-  Effect.map(freshDatabasePath, sqliteStorage),
+  Effect.map(freshDatabasePath, testSqliteStorage),
 ).pipe(Layer.provide(nodeServices));
 
 function withFixtureOwner<Failure>(
@@ -53,7 +60,7 @@ function withFixtureOwner<Failure>(
 }
 
 const freshPostgresStorage: Layer.Layer<Storage, StorageUnavailable> = Layer.unwrap(
-  Effect.map(freshPostgresDatabase, postgresStorage),
+  Effect.map(freshPostgresDatabase, (url) => postgresStorage({ cipher: testSecretsCipher, url })),
 );
 
 const postgresLayer: StorageLayer = {
@@ -74,15 +81,6 @@ const unusableStorage: Layer.Layer<Storage> = Layer.effect(
     ...storage,
     checkHealth: (): Effect.Effect<never, StorageUnavailable> =>
       Effect.fail(StorageUnavailable.make({ message: "The test made this store unusable." })),
-  })),
-).pipe(Layer.provide(memoryStorage));
-
-const signInUnavailableStorage: Layer.Layer<Storage> = Layer.effect(
-  Storage,
-  Effect.map(Storage, (storage) => ({
-    ...storage,
-    findOidcLink: (): Effect.Effect<never, StorageUnavailable> =>
-      Effect.fail(StorageUnavailable.make({ message: "The test made sign-in storage unusable." })),
   })),
 ).pipe(Layer.provide(memoryStorage));
 
@@ -130,76 +128,20 @@ const deactivatedMidRunStorage: Layer.Layer<Storage> = Layer.effect(
   })),
 ).pipe(Layer.provide(memoryStorage));
 
-const FIRST_ARGUMENT = 0;
-
-type CreatedHuman = Parameters<Storage["Service"]["createLinkedHuman"]>[typeof FIRST_ARGUMENT];
-
-const LINK_ID_LENGTH = 64;
-const HALF_LINK_ID = 32;
-
-const deletedMidSignInStorage: Layer.Layer<Storage> = Layer.effect(
-  Storage,
-  Effect.map(Storage, (storage) => ({
-    ...storage,
-    createLinkedHuman: (created: CreatedHuman) =>
-      Effect.tap(storage.createLinkedHuman(created), () => storage.deleteIdentity(created.human.name)),
-  })),
-).pipe(Layer.provide(memoryStorage));
-
-const deactivatedMidSignInStorage: Layer.Layer<Storage> = Layer.effect(
-  Storage,
-  Effect.map(Storage, (storage) => ({
-    ...storage,
-    createLinkedHuman: (created: CreatedHuman) =>
-      Effect.tap(storage.createLinkedHuman(created), () => storage.deactivateIdentity(created.human.name)),
-  })),
-).pipe(Layer.provide(memoryStorage));
-
-function otherLinkId(linkId: OidcLinkId): OidcLinkId {
-  const other = Str.padStart(LINK_ID_LENGTH, "0")(Str.takeLeft(linkId, HALF_LINK_ID));
-  return Option.getOrThrow(Option.liftPredicate(other, isOidcLinkId));
-}
-
-const racedMidSignInStorage: Layer.Layer<Storage> = Layer.effect(
-  Storage,
-  Effect.map(Storage, (storage) => ({
-    ...storage,
-    createLinkedHuman: (created: CreatedHuman) =>
-      Effect.andThen(
-        storage.createLinkedHuman({
-          ...created,
-          human: { ...created.human, name: identityName(`${created.human.name}-first`) },
-          linkId: otherLinkId(created.linkId),
-        }),
-        storage.createLinkedHuman(created),
-      ),
-  })),
-).pipe(Layer.provide(memoryStorage));
-
-const recreatedMidSignInStorage: Layer.Layer<Storage> = Layer.effect(
-  Storage,
-  Effect.map(Storage, (storage) => ({
-    ...storage,
-    createLinkedHuman: (created: CreatedHuman) =>
-      Effect.tap(storage.createLinkedHuman(created), () =>
-        Effect.andThen(
-          storage.deleteIdentity(created.human.name),
-          storage.createLinkedHuman({ ...created, linkId: otherLinkId(created.linkId) }),
-        ),
-      ),
-  })),
-).pipe(Layer.provide(memoryStorage));
-
 function freshSqliteQueryPlans<Failure>(
   work: (storage: Storage["Service"]) => Effect.Effect<unknown, Failure>,
 ): Effect.Effect<readonly QueryPlan[], Failure | StorageUnavailable, FileSystem.FileSystem | Path.Path> {
-  return Effect.scoped(Effect.flatMap(freshDatabasePath, (path) => sqliteQueryPlans({ path, work })));
+  return Effect.scoped(
+    Effect.flatMap(freshDatabasePath, (path) => sqliteQueryPlans({ cipher: testSecretsCipher, path, work })),
+  );
 }
 
 function freshPostgresQueryPlans<Failure>(
   work: (storage: Storage["Service"]) => Effect.Effect<unknown, Failure>,
 ): Effect.Effect<readonly QueryPlan[], Failure | StorageUnavailable> {
-  return Effect.scoped(Effect.flatMap(freshPostgresDatabase, (url) => postgresQueryPlans({ url, work })));
+  return Effect.scoped(
+    Effect.flatMap(freshPostgresDatabase, (url) => postgresQueryPlans({ cipher: testSecretsCipher, url, work })),
+  );
 }
 
 function openStore<Failure, Needs>(
@@ -216,10 +158,6 @@ const memoryAssets = memoryAssetStore;
 
 export {
   deactivatedMidRunStorage,
-  deactivatedMidSignInStorage,
-  deletedMidSignInStorage,
-  racedMidSignInStorage,
-  recreatedMidSignInStorage,
   editedMidRunStorage,
   freshDatabasePath,
   freshPostgresQueryPlans,
@@ -228,6 +166,6 @@ export {
   openStore,
   pausedMidRunStorage,
   storageLayers,
-  signInUnavailableStorage,
+  testSqliteStorage,
   unusableStorage,
 };

@@ -1,10 +1,10 @@
 import type { CookoutClient, EventStream } from "../../sdk/index.ts";
 import { expect, it } from "vitest";
 import { inPane, inSidebar } from "./regions.ts";
+import { listedRows, subscribedReader } from "./inbox-reader.ts";
 import { screen, waitFor, within } from "@testing-library/react";
 import { adminClient } from "./identities.ts";
 import { openAt } from "./render.tsx";
-import { subscribedReader } from "./inbox-reader.ts";
 import { watched } from "./watched.ts";
 
 interface OpenInbox {
@@ -52,7 +52,9 @@ function rowTexts(label: string): readonly string[] {
     return texts;
   }
   for (const row of within(list).queryAllByRole("listitem")) {
-    texts.push(row.textContent);
+    if (!row.textContent.includes("New login from a login link")) {
+      texts.push(row.textContent);
+    }
   }
   return texts;
 }
@@ -69,9 +71,9 @@ async function postedRead({ also, channel, poster, reader }: OpenInbox): Promise
   const { message: kept } = await poster.createMessage({ channel: also, text: `@${channel}-reader kept` });
   await reader.ack(gone.id);
   await reader.ack(kept.id);
-  const earlier = await screen.findByRole("list", { name: "Earlier" });
+  await screen.findByRole("list", { name: "Earlier" });
   await waitFor(() => {
-    expect(within(earlier).getAllByRole("listitem")).toHaveLength(BOTH_READ);
+    expect(listedRows("Earlier")).toHaveLength(BOTH_READ);
   });
 }
 

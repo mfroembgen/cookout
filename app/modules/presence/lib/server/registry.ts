@@ -5,23 +5,24 @@ import type { BookState, Connection, Reach } from "./book.ts";
 import type { LiveConnectionId, Presence } from "../../index.ts";
 import type { Option, Scope } from "effect";
 import type { StorageUnavailable, StoredPresence } from "../../../storage/server.ts";
-import { announced, announcer, now } from "./announce.ts";
+import { announced, now, openAnnounce } from "./announce.ts";
 import {
   connect,
   endBootGrace,
   endGrace,
   forget,
-  liveConnectionsIn,
+  heldBy,
   onlineAtStop,
   openBook,
   presenceIn,
   release,
 } from "./book.ts";
 import { endsEndedTokens, heldEnding, openEnds } from "./endings.ts";
-import { reachablePresenceIn, withReach } from "./reach.ts";
+import { reachablePresenceIn, withReach, withWakeRun } from "./reach.ts";
 import { IdentityChanges } from "../../../identities/server.ts";
 import type { Refusal } from "../../../http/index.ts";
 import { Storage } from "../../../storage/server.ts";
+import type { WakeRunSaid } from "./reach.ts";
 import { closeCleanly } from "./ending.ts";
 
 type IdentityName = Presence["identity"];
@@ -40,9 +41,11 @@ interface Registry {
   readonly changed: Effect.Effect<PubSub.Subscription<Presence>, never, Scope.Scope>;
   readonly liveConnections: (identity: IdentityName) => Effect.Effect<number>;
   readonly setReach: (identity: IdentityName, reach: Option.Option<Reach>) => Effect.Effect<void>;
+  readonly wakeRun: (identity: IdentityName, said: WakeRunSaid) => Effect.Effect<boolean>;
 }
 
 const ONE_AT_A_TIME = { concurrency: 1, discard: true } as const;
+const WAKE_RUN_FAILED = "wake run failed";
 
 interface Graces {
   readonly graceMillis: number;
@@ -129,7 +132,7 @@ type RegistryNeeds = Storage | IdentityChanges | AnnounceNeeds;
 function openRegistry(graces: Graces): Effect.Effect<Registry, StorageUnavailable, RegistryNeeds | Scope.Scope> {
   return Effect.gen(function* openPresenceRegistry() {
     const storage = yield* Storage;
-    const announce = yield* announcer(storage);
+    const announce = yield* openAnnounce(storage);
     const kept = yield* keptPresence(storage);
     const book = yield* bookOf(announce, kept);
     const ends = yield* openEnds(book);
@@ -142,10 +145,19 @@ function openRegistry(graces: Graces): Effect.Effect<Registry, StorageUnavailabl
       closeCleanly: (identity, connection) =>
         book.modify(identity, (state) => closeCleanly({ connection, identity, state })),
       hold: (identity, connection) => held({ ...ends, graceMillis: graces.graceMillis }, { connection, identity }),
-      liveConnections: (identity) => Effect.map(book.read, (state) => liveConnectionsIn({ identity, state })),
+      liveConnections: (identity) => Effect.map(book.read, (state) => heldBy({ identity, state }).connections.size),
       livePresenceOf: (identity) => Effect.map(book.read, (state) => presenceIn({ identity, state })),
       presenceOf: (identity) => Effect.map(book.read, (state) => reachablePresenceIn({ identity, state })),
       setReach: (identity, reach) => changed(book, identity, (state) => withReach({ identity, reach, state })),
+      wakeRun: (identity, said) =>
+        Effect.flatMap(
+          book.modify(identity, (state) => withWakeRun({ identity, said, state })),
+          ({ held: isHeld, streakStarted }) =>
+            Effect.as(
+              Effect.when(announce.alerts.raise(identity, WAKE_RUN_FAILED), Effect.succeed(streakStarted)),
+              isHeld,
+            ),
+        ),
     };
   });
 }
@@ -153,4 +165,6 @@ function openRegistry(graces: Graces): Effect.Effect<Registry, StorageUnavailabl
 export { type Registry, type RegistryNeeds, openRegistry };
 export { openReplacements, watchReplacedRefusal } from "./replacement.ts";
 export { connectionOf } from "./connection.ts";
+export { wakeRunRoutesOn } from "./wake-run.ts";
 export type { Connection } from "./book.ts";
+export type { WakeRunSaid } from "./reach.ts";

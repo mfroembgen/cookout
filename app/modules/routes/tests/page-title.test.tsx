@@ -1,9 +1,11 @@
 import { alertRaised, inboxCounts, inboxOfOwnerWithWatchingAgent } from "./owned-agent.ts";
 import { anonymousClient, newIdentity } from "./identities.ts";
 import { expect, it } from "vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { APPROVE } from "./approved-login.ts";
+import { inPane } from "./regions.ts";
 import { openAt } from "./render.tsx";
 import { subscribedReader } from "./inbox-reader.ts";
+import { waitFor } from "@testing-library/react";
 
 async function titleAt(hash: string): Promise<string> {
   globalThis.location.hash = hash;
@@ -26,7 +28,7 @@ async function titlesAt(hashes: readonly string[]): Promise<readonly string[]> {
 
 async function loggedOutTitle(): Promise<string> {
   const close = openAt({ client: anonymousClient(), hash: "#/channels/general" });
-  await screen.findByRole("form", { name: "Log in" });
+  await inPane().findByRole("button", { name: APPROVE });
   const { title } = globalThis.document;
   close();
   return title;
@@ -105,14 +107,9 @@ it("logged out, and on an approval page, the title says what the page is for", {
   const loggedOut = await loggedOutTitle();
   const { client } = await newIdentity({ kind: "human", name: "web-title-approver" });
   const close = openAt({ client, hash: "#/approve/ABCD-EFGH" });
-  const approving = await shownTitle("Approve a login · cookout");
-  const joining = await titleAt("#/approve-join/ABCD-EFGH");
+  const approving = await shownTitle("Approve a device · cookout");
 
-  expect([loggedOut, approving, joining]).toStrictEqual([
-    "Log in · cookout",
-    "Approve a login · cookout",
-    "Approve an agent · cookout",
-  ]);
+  expect([loggedOut, approving]).toStrictEqual(["Log in · cookout", "Approve a device · cookout"]);
 
   close();
 });

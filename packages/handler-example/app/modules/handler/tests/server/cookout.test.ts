@@ -11,10 +11,12 @@ import {
   Ref,
   Schedule,
   Schema,
+  String as Str,
   Stream,
 } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import type { Context, Scope } from "effect";
+import { Cookies, FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import type { CookoutClient, JsonValue, Message, MessageId } from "@ai-hero/cookout/sdk";
 import { expect, it } from "@effect/vitest";
 import { handlerListener, handlerUrl, serveHandler } from "../../server.ts";
@@ -49,9 +51,12 @@ const UNAVAILABLE = 503;
 const DELIVERY_FAILED = "The delivery of /echo to its handler failed after 5 retries.";
 const WRONG_SECRET = "not-the-command-secret";
 const ANY_FREE_PORT = { host: "127.0.0.1", port: 0 };
-const ADMIN_TOKEN = "handler-example-admin-token-0123456789abcdef";
+const ADMIN_NAME = "admin";
+const SETUP_LINK_SECRET_AFTER = "/#/setup-link/";
+const REDEEM_SETUP_LINK_PATH = "/v1/setup-links/redeem";
+const SESSION_COOKIE = "cookout_session";
 const SERVE_ENV = {
-  COOKOUT_ADMIN_TOKEN: ADMIN_TOKEN,
+  COOKOUT_SECRETS_KEY: "68616e646c65722d6578616d706c6520736563726574732d6b6579203332622e",
   COOKOUT_WEBHOOK_RETRY_DELAY_SECONDS: "0",
   COOKOUT_WEBHOOK_RETRY_FACTOR: "1",
 };
@@ -59,6 +64,7 @@ const SERVE_ENV = {
 const REFUSED_WARNING = /The result reply for call call_\S+ could not be posted: [a-z_]+: ./u;
 
 const isListening = Schema.is(Schema.Struct({ listening: Schema.String }));
+const isSetupLine = Schema.is(Schema.Struct({ setupLink: Schema.String }));
 const jsonLineIn = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 
 function serveArgs(bin: string, database: string): readonly string[] {
@@ -75,10 +81,22 @@ function startupLines<Failure>(stdout: Stream.Stream<Uint8Array, Failure>): Effe
   );
 }
 
+function firstAdminSession(url: string, setupLink: string): Effect.Effect<string> {
+  const secret = Arr.lastNonEmpty(Str.split(SETUP_LINK_SECRET_AFTER)(setupLink));
+  return HttpClientRequest.post(`${url}${REDEEM_SETUP_LINK_PATH}`).pipe(
+    HttpClientRequest.bodyJson({ name: ADMIN_NAME, secret }),
+    Effect.flatMap(HttpClient.execute),
+    Effect.map(({ cookies }) => Option.getOrThrow(Cookies.getValue(cookies, SESSION_COOKIE))),
+    Effect.provide(FetchHttpClient.layer),
+    Effect.orDie,
+  );
+}
+
 const startCookout: Effect.Effect<RunningCookout, never, Needs> = Effect.gen(function* serveCookout() {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const [fs, path, spawner] = yield* Effect.all(
+    [FileSystem.FileSystem, Path.Path, ChildProcessSpawner.ChildProcessSpawner],
+    { concurrency: 1 },
+  );
   const folder = yield* fs.makeTempDirectoryScoped({ prefix: "cookout-handler-example-" });
   const bin = yield* path.fromFileUrl(COOKOUT_BIN);
   const command = ChildProcess.make(process.execPath, serveArgs(bin, path.join(folder, "cookout.db")), {
@@ -87,7 +105,9 @@ const startCookout: Effect.Effect<RunningCookout, never, Needs> = Effect.gen(fun
   });
   const lines = yield* startupLines((yield* spawner.spawn(command)).stdout);
   const { listening } = Option.getOrThrow(Arr.findFirst(lines, isListening));
-  return { admin: createCookoutClient({ token: ADMIN_TOKEN, url: listening }), url: listening };
+  const { setupLink } = Option.getOrThrow(Arr.findFirst(lines, isSetupLine));
+  const session = yield* firstAdminSession(listening, setupLink);
+  return { admin: createCookoutClient({ token: session, url: listening }), url: listening };
 }).pipe(Effect.orDie);
 
 function answer<Value>(send: () => Promise<Value>): Effect.Effect<Value> {

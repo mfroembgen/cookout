@@ -10,4 +10,5 @@ export default defineConfig({
   testDir: "app/modules/cookout/tests/browser",
   testMatch: "*.browser.test.ts",
   timeout: 30_000,
+  use: { screenshot: "only-on-failure", trace: "off" },
 });

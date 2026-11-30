@@ -102,7 +102,7 @@ function threadWithReactions({ shown: thread, storage }: Showing<ThreadResponse>
   });
 }
 
-function shownPage({ shown, storage }: Showing<StoredPage>): Fails<ListMessagesResponse> {
+function shownPage({ shown, storage }: Showing<StoredPage>): Fails<Omit<ListMessagesResponse, "cursor">> {
   return Effect.flatMap(pageWithReceipts({ storage, stored: shown }), (page) =>
     Effect.map(withReactions({ shown: page.messages, storage }), (messages) => ({ ...page, messages })),
   );

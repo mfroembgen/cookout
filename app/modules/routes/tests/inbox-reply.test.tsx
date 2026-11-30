@@ -192,11 +192,11 @@ it("a refused reply in a thread conversation keeps its text and shows the refusa
   const { address, writer } = await refusedWriter();
   const { answered, close: unmount } = await conversationOpened({ client: writer.client, hash: address });
   await inConversation().findByText("Hello");
-  await writer.rotateToken();
+  await writer.revokeCredential();
   const box = await sentAndAnswered({ answered, methods: ["createMessage"], text: "Too late" });
   const alert = await inConversation().findByRole("alert");
 
-  expect(alert.textContent).toMatch(/^Couldn't post the reply \(token_revoked\)/u);
+  expect(alert.textContent).toMatch(/^Couldn't post the reply \(token_unknown\)/u);
   expect(box).toHaveProperty("value", "Too late");
 
   unmount();

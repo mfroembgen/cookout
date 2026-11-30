@@ -1,4 +1,3 @@
-import type { ChannelLoaded, ThreadLoaded } from "./held-store.ts";
 import type { CookoutClient, MessageId, TopLevelMessage } from "../../sdk/index.ts";
 import {
   adminClient,
@@ -23,8 +22,6 @@ const SMALL_PAGE = 2;
 
 const ONE_REPLY = 1;
 
-const LAST = -1;
-
 interface Posting {
   readonly client: CookoutClient;
   readonly parent: TopLevelMessage;
@@ -38,17 +35,6 @@ async function postedBy({ client, parent }: Posting): Promise<readonly MessageId
     }),
   );
   return posted.toSorted((first, second) => first - second);
-}
-
-function newestOf(ids: readonly MessageId[]): MessageId | null {
-  return ids.at(LAST) ?? null;
-}
-
-function ackedAt({ read }: ChannelLoaded | ThreadLoaded): MessageId | null {
-  if (read.status !== "acked") {
-    return null;
-  }
-  return read.readPosition.messageId;
 }
 
 it("a message event shows in its channel page and its thread once, and the same event again changes nothing", {
@@ -129,7 +115,7 @@ it("a thread event heard while the channel page is read wins over what the read 
   expect(page().messages.map((message) => typeof message.closedAt)).toStrictEqual(["string"]);
 });
 
-it("link down then up reads each open channel again, paging back to what it shows, and its thread, acking the newest", {
+it("link down then up reads each open channel again, paging back to what it shows, and its thread, acking nothing", {
   timeout: 10_000,
 }, async () => {
   expect.hasAssertions();
@@ -143,11 +129,11 @@ it("link down then up reads each open channel again, paging back to what it show
   hand.report("up");
 
   await vi.waitFor(() => {
-    expect([idsOf(page().messages), ackedAt(page()), idsOf(thread().replies), ackedAt(thread())]).toStrictEqual([
+    expect([idsOf(page().messages), page().read, idsOf(thread().replies), thread().read]).toStrictEqual([
       [parent.id, ...missed],
-      newestOf(missed),
+      { status: "none" },
       [reply.id],
-      reply.id,
+      { status: "none" },
     ]);
   });
 });

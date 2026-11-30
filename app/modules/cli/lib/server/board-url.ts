@@ -1,4 +1,4 @@
-import { Array as Arr, Effect, Option, Stdio, String as Str, Stream, pipe } from "effect";
+import { Effect, Option, Stdio, String as Str, Stream, pipe } from "effect";
 import type { AgentSessionStateNeeds } from "./agent-session-state.ts";
 import type { CallFailure } from "./adapters/sdk.ts";
 import { baseUrlOf } from "../../../http/client.ts";
@@ -7,11 +7,6 @@ import { cookoutUrl } from "../../../config/server.ts";
 import { createCookoutClient } from "../../../sdk/index.ts";
 import { toFailure } from "./adapters/sdk.ts";
 import { toFailureAt } from "./adapters/http.ts";
-
-interface TypedOnTerminal {
-  readonly rest: string;
-  readonly url: string;
-}
 
 const NOTHING = {};
 const SCHEME = /^[a-z][a-z0-9+.-]*:\/\//iu;
@@ -52,19 +47,6 @@ const askedOnTerminal: Effect.Effect<void, CallFailure, Stdio.Stdio> = Effect.ge
     Stream.run(stdio.stderr({ endOnDone: false })),
     Effect.mapError(toFailure),
   );
-});
-
-function typedFrom(text: string): Effect.Effect<TypedOnTerminal, CallFailure> {
-  const [first, ...rest] = Str.split(text, "\n");
-  const url = Effect.mapError(Effect.fromOption(setTo(first)), () => noUrl);
-  return Effect.map(url, (typed) => ({ rest: Arr.join(rest, "\n"), url: typed }));
-}
-
-const typedOnTerminal: Effect.Effect<TypedOnTerminal, CallFailure, Stdio.Stdio> = Effect.gen(function* readTyped() {
-  yield* askedOnTerminal;
-  const stdio = yield* Stdio.Stdio;
-  const text = yield* stdio.stdin.pipe(Stream.decodeText, Stream.mkString, Effect.mapError(toFailure));
-  return yield* typedFrom(text);
 });
 
 const firstLineOnTerminal: Effect.Effect<string, CallFailure, Stdio.Stdio> = Effect.gen(function* readFirstLine() {
@@ -109,4 +91,4 @@ function boardToLogOutOf(
   });
 }
 
-export { boardToLogOutOf, checked, firstLineOnTerminal, givenBoard, typedOnTerminal };
+export { boardToLogOutOf, checked, firstLineOnTerminal, givenBoard };

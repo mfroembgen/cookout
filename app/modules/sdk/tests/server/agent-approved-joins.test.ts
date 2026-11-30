@@ -287,7 +287,7 @@ it.effect("an agent gets no other new powers over an agent it brought in", () =>
     const reactivate = yield* refusal(() => on.chief.client.reactivateIdentity("worker"));
 
     expect([rotate, reactivate]).toMatchObject([
-      { code: "not_owner", status: FORBIDDEN },
+      { code: "agent_keys_instead", status: CONFLICT },
       { code: "not_owner", status: FORBIDDEN },
     ]);
   }).pipe(Effect.provide(testCookout())),

@@ -1,35 +1,36 @@
 import { adminClient, clientWith, newIdentity } from "./identities.ts";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { expect, it, onTestFinished, vi } from "vitest";
-import { inDialog, inSettings, inSidebar } from "./regions.ts";
+import { expect, it } from "vitest";
 import type { CookoutClient } from "../../sdk/index.ts";
-import type { Mock } from "vitest";
 import { alertSaying } from "./alerts.ts";
+import { inDialog } from "./regions.ts";
 import { openAt } from "./render.tsx";
 import { refusalOf } from "../../sdk/index.ts";
 
 interface Crew {
   readonly human: CookoutClient;
-  readonly bot: CookoutClient;
+  readonly aide: CookoutClient;
 }
 
 async function crewOf(prefix: string): Promise<Crew> {
   const human = await newIdentity({ kind: "human", name: `${prefix}-human` });
-  const bot = await newIdentity({ kind: "agent", name: `${prefix}-bot`, owner: `${prefix}-human` });
-  return { bot: bot.client, human: human.client };
+  const aide = await newIdentity({ kind: "agent", name: `${prefix}-bot`, owner: `${prefix}-human` });
+  return { aide: aide.client, human: human.client };
 }
 
-async function openSettings(client: CookoutClient): Promise<() => void> {
+async function openPeople(client: CookoutClient): Promise<() => void> {
   const close = openAt({ client, hash: "#/people" });
   await screen.findByRole("list", { name: "Identities" });
-  fireEvent.click(await inSidebar().findByRole("link", { name: "Settings" }));
-  await inSettings().findByRole("heading", { level: 2, name: "My agents" });
   return close;
 }
 
 async function agentCard(name: string): Promise<HTMLElement> {
-  const card = await screen.findByRole("group", { name: `@${name}` });
-  return card;
+  if (globalThis.location.hash !== `#/people/${name}`) {
+    globalThis.location.hash = `#/people/${name}`;
+  }
+  const panel = await screen.findByRole("complementary", { name: "Profile" });
+  await within(panel).findByRole("heading", { level: 3, name: new RegExp(`@${name}`, "u") });
+  return panel;
 }
 
 async function press(name: string, button: string): Promise<void> {
@@ -45,11 +46,6 @@ async function pressAndAnswer(name: string, button: string, answer: string): Pro
   await confirmWith(answer);
 }
 
-async function shownToken(name: string): Promise<string> {
-  const token = await within(await agentCard(name)).findByLabelText("New Identity token");
-  return token.textContent;
-}
-
 async function refusalWith(client: CookoutClient): Promise<string> {
   try {
     await client.whoami();
@@ -59,23 +55,17 @@ async function refusalWith(client: CookoutClient): Promise<string> {
   }
 }
 
-async function joinedSession(bot: CookoutClient, name: string): Promise<CookoutClient> {
-  const { agentSessionToken } = await bot.join({ as: name, host: "laptop" });
+async function joinedSession(aide: CookoutClient, name: string): Promise<CookoutClient> {
+  const { agentSessionToken } = await aide.join({ as: name, host: "laptop" });
   const session = clientWith(agentSessionToken);
   await session.whoami();
   return session;
 }
 
-async function nameWith(token: string): Promise<string> {
-  const { identity } = await clientWith(token).whoami();
-  return identity.name;
-}
-
-async function rotateIn(name: string): Promise<string> {
-  await press(name, "Rotate token");
-  await confirmWith("Rotate token");
-  const token = await shownToken(name);
-  return token;
+async function rotateOn(name: string): Promise<HTMLElement | null> {
+  const card = await agentCard(name);
+  await within(card).findByRole("button", { name: "Make key" });
+  return within(card).queryByRole("button", { name: "Rotate token" });
 }
 
 async function profileAs(client: CookoutClient, name: string): Promise<HTMLElement> {
@@ -84,30 +74,10 @@ async function profileAs(client: CookoutClient, name: string): Promise<HTMLEleme
   return panel;
 }
 
-function stubClipboard(): Mock<(text: string) => Promise<void>> {
-  const writeText = vi.fn<(text: string) => Promise<void>>(async () => {
-    await Promise.resolve();
-  });
-  Object.defineProperty(globalThis.navigator, "clipboard", { configurable: true, value: { writeText } });
-  onTestFinished(() => {
-    Reflect.deleteProperty(globalThis.navigator, "clipboard");
-  });
-  return writeText;
-}
-
 async function submitIn(label: string, text: string): Promise<void> {
   const form = await screen.findByRole("form", { name: label });
   fireEvent.change(within(form).getByRole("textbox"), { target: { value: text } });
   fireEvent.click(within(form).getByRole("button"));
-}
-
-async function createAgentIn(name: string, displayName: string): Promise<void> {
-  const form = await screen.findByRole("form", { name: "Create an agent" });
-  fireEvent.change(within(form).getByRole("textbox", { name: "New agent's name" }), { target: { value: name } });
-  fireEvent.change(within(form).getByRole("textbox", { name: /^Its display name/u }), {
-    target: { value: displayName },
-  });
-  fireEvent.click(within(form).getByRole("button", { name: "Create" }));
 }
 
 async function transferTo(name: string, owner: string): Promise<void> {
@@ -115,12 +85,12 @@ async function transferTo(name: string, owner: string): Promise<void> {
   await confirmWith(`Transfer to @${owner}`);
 }
 
-it("settings lists your agents with their live session, and Revoke ends it", { timeout: 5000 }, async () => {
+it("an agent's profile shows its live session to its owner, and Revoke ends it", { timeout: 5000 }, async () => {
   expect.hasAssertions();
 
-  const { bot, human } = await crewOf("web-mine-session");
-  const session = await joinedSession(bot, "web-mine-session-bot");
-  const close = await openSettings(human);
+  const { aide, human } = await crewOf("web-mine-session");
+  const session = await joinedSession(aide, "web-mine-session-bot");
+  const close = await openPeople(human);
   const card = await agentCard("web-mine-session-bot");
   const { textContent: before } = await within(card).findByText(/^Joined from laptop/u);
   await pressAndAnswer("web-mine-session-bot", "Revoke session", "Revoke session");
@@ -134,48 +104,13 @@ it("settings lists your agents with their live session, and Revoke ends it", { t
   close();
 });
 
-it("rotate shows the new token once, and the old one is refused", { timeout: 5000 }, async () => {
+it("an agent's profile offers its owner no Rotate token", { timeout: 5000 }, async () => {
   expect.hasAssertions();
 
-  const { bot, human } = await crewOf("web-mine-rotate");
-  const close = await openSettings(human);
-  const token = await rotateIn("web-mine-rotate-bot");
-  const card = await agentCard("web-mine-rotate-bot");
-  const warning = within(card).getByText(/old token stops working/u).textContent;
-  fireEvent.click(within(card).getByRole("button", { name: "Done" }));
+  const { human } = await crewOf("web-mine-norotate");
+  const close = await openPeople(human);
 
-  expect([
-    await refusalWith(bot),
-    await nameWith(token),
-    warning,
-    within(card).queryByLabelText("New Identity token"),
-  ]).toStrictEqual([
-    "token_revoked",
-    "web-mine-rotate-bot",
-    "Copy it now: it isn't shown again, and the old token stops working.",
-    null,
-  ]);
-
-  close();
-});
-
-it("create makes an agent you own, with its display name, and shows its token once; a taken name is refused inline", {
-  timeout: 5000,
-}, async () => {
-  expect.hasAssertions();
-
-  const { human } = await crewOf("web-mine-create");
-  const close = await openSettings(human);
-  await createAgentIn("web-mine-create-new", " New bot ");
-  const token = await shownToken("web-mine-create-new");
-  const { identity } = await clientWith(token).whoami();
-  await createAgentIn("web-mine-create-bot", "Taken bot");
-  const alert = await alertSaying("Couldn't create the agent (identity_exists)");
-
-  expect([identity, screen.getByRole("form", { name: "Create an agent" }).contains(alert)]).toStrictEqual([
-    expect.objectContaining({ displayName: "New bot", kind: "agent", owner: "web-mine-create-human" }),
-    true,
-  ]);
+  await expect(rotateOn("web-mine-norotate-bot")).resolves.toBeNull();
 
   close();
 });
@@ -183,15 +118,15 @@ it("create makes an agent you own, with its display name, and shows its token on
 it("deactivate asks first, naming the agent, then marks it deactivated", { timeout: 5000 }, async () => {
   expect.hasAssertions();
 
-  const { bot, human } = await crewOf("web-mine-off");
-  const close = await openSettings(human);
+  const { aide, human } = await crewOf("web-mine-off");
+  const close = await openPeople(human);
   const card = await agentCard("web-mine-off-bot");
   await press("web-mine-off-bot", "Deactivate");
-  const refusalBefore = await refusalWith(bot);
+  const refusalBefore = await refusalWith(aide);
   await confirmWith("Deactivate @web-mine-off-bot");
   await within(card).findByRole("button", { name: "Reactivate" });
 
-  expect([refusalBefore, await refusalWith(bot), within(card).getByText("(deactivated)").textContent]).toStrictEqual([
+  expect([refusalBefore, await refusalWith(aide), within(card).getByText("(deactivated)").textContent]).toStrictEqual([
     "accepted",
     "token_revoked",
     "(deactivated)",
@@ -222,7 +157,7 @@ it("on a profile, the owner gets the agent's actions without Transfer, and other
   const { human } = await crewOf("web-mine-who");
   const other = await newIdentity({ kind: "human", name: "web-mine-who-other" });
   const ownerPanel = await profileAs(human, "web-mine-who-bot");
-  await within(ownerPanel).findByRole("button", { name: "Rotate token" });
+  await within(ownerPanel).findByRole("button", { name: "Deactivate" });
   const ownerForms = within(ownerPanel).queryAllByRole("form", { name: /^Transfer/u });
   cleanup();
   const otherPanel = await profileAs(other.client, "web-mine-who-bot");
@@ -233,16 +168,19 @@ it("on a profile, the owner gets the agent's actions without Transfer, and other
   });
 });
 
-it("copy token puts the new token on the clipboard", { timeout: 5000 }, async () => {
+it("an agent reactivated from its profile shows no token: its owner makes it an agent key", {
+  timeout: 5000,
+}, async () => {
   expect.hasAssertions();
 
-  const writeText = stubClipboard();
-  const { human } = await crewOf("web-mine-copy");
-  const close = await openSettings(human);
-  const token = await rotateIn("web-mine-copy-bot");
-  await press("web-mine-copy-bot", "Copy token");
+  const { human } = await crewOf("web-mine-back");
+  await human.deactivateIdentity("web-mine-back-bot");
+  const close = await openPeople(human);
+  await pressAndAnswer("web-mine-back-bot", "Reactivate", "Reactivate @web-mine-back-bot");
+  const card = await agentCard("web-mine-back-bot");
+  await within(card).findByRole("button", { name: "Deactivate" });
 
-  expect(writeText).toHaveBeenCalledWith(token);
+  expect(within(card).queryByLabelText("New Identity token")).toBeNull();
 
   close();
 });
@@ -250,15 +188,15 @@ it("copy token puts the new token on the clipboard", { timeout: 5000 }, async ()
 it("a session not yet used shows when it joined, and Cancel keeps the agent active", { timeout: 5000 }, async () => {
   expect.hasAssertions();
 
-  const { bot, human } = await crewOf("web-mine-cancel");
-  await bot.join({ as: "web-mine-cancel-bot" });
-  const close = await openSettings(human);
+  const { aide, human } = await crewOf("web-mine-cancel");
+  await aide.join({ as: "web-mine-cancel-bot" });
+  const close = await openPeople(human);
   const card = await agentCard("web-mine-cancel-bot");
   const { textContent: line } = await within(card).findByText(/^Joined/u);
   await pressAndAnswer("web-mine-cancel-bot", "Deactivate", "Cancel");
   await within(card).findByRole("button", { name: "Deactivate" });
 
-  expect([line, screen.queryByRole("alertdialog"), await refusalWith(bot)]).toStrictEqual([
+  expect([line, screen.queryByRole("alertdialog"), await refusalWith(aide)]).toStrictEqual([
     expect.stringMatching(/^Joined · not used yet · expires .+/u),
     null,
     "accepted",
@@ -278,9 +216,9 @@ it("a session list the server refuses shows no session and no Revoke", { timeout
       throw new Error("offline");
     },
   };
-  const close = await openSettings(refusing);
+  const close = await openPeople(refusing);
   const card = await agentCard("web-mine-unlisted-bot");
-  await within(card).findByRole("button", { name: "Rotate token" });
+  await within(card).findByRole("button", { name: "Deactivate" });
 
   expect([
     within(card).queryByText(/session/u),

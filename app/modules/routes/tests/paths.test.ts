@@ -1,7 +1,18 @@
 import { expect, it } from "vitest";
-import { hrefOf, locationOf } from "../../paths/index.ts";
+import { hrefOf, locationOf, profileHref } from "../../paths/index.ts";
+import type { IdentityName } from "../../sdk/index.ts";
+import { isIdentityName } from "../../identities/index.ts";
 
 const REPLY = "#/channels/general/threads/7/messages/9";
+
+function nameOf(text: string): IdentityName {
+  if (!isIdentityName(text)) {
+    throw new TypeError(`${text} is no identity name`);
+  }
+  return text;
+}
+
+const ADA = nameOf("ada");
 
 function rebuilt(hash: string): string {
   const { route } = locationOf(hash);
@@ -96,4 +107,72 @@ it("a profile opened over a reply link opens beside the channel", { timeout: 100
     profile: "ada",
     route: { channel: "general", name: "channel" },
   });
+});
+
+function schedulesRebuilt(hash: string): string {
+  const { route } = locationOf(hash);
+  if (route.name !== "schedules") {
+    throw new TypeError(`${hash} is no schedules route`);
+  }
+  return hrefOf(route);
+}
+
+it("a channel's Scheduled messages page has its own link, with or without one schedule selected, and builds back to the same hash", {
+  timeout: 1000,
+}, () => {
+  expect.hasAssertions();
+
+  const page = "#/channels/general/schedules";
+  const selected = "#/channels/general/schedules/4";
+
+  expect([locationOf(page).route, locationOf(selected).route]).toStrictEqual([
+    { channel: "general", name: "schedules", selected: null },
+    { channel: "general", name: "schedules", selected: 4 },
+  ]);
+  expect([schedulesRebuilt(page), schedulesRebuilt(selected)]).toStrictEqual([page, selected]);
+  expect([
+    locationOf("#/channels/General!/schedules").route,
+    locationOf("#/channels/general/schedules/x").route,
+  ]).toStrictEqual([{ name: "missing" }, { name: "missing" }]);
+});
+
+it("a people link names its page from 2 on, and builds back to the same hash", { timeout: 1000 }, () => {
+  expect.hasAssertions();
+
+  expect(["#/people?page=3", "#/people/ada?page=2"].map((hash) => locationOf(hash).route)).toStrictEqual([
+    { name: "people", page: 3 },
+    { identity: "ada", name: "profile", page: 2 },
+  ]);
+  expect(hrefOf({ name: "people", page: 3 })).toBe("#/people?page=3");
+  expect(hrefOf({ identity: ADA, name: "profile", page: 2 })).toBe("#/people/ada?page=2");
+});
+
+it("the people page's first page has no page in its link", { timeout: 1000 }, () => {
+  expect.hasAssertions();
+
+  expect(locationOf("#/people?page=1").route).toStrictEqual({ name: "people" });
+  expect(hrefOf({ name: "people", page: 1 })).toBe("#/people");
+});
+
+it("a page on any other link is missing, and one that isn't a number from 1 on opens the inbox", {
+  timeout: 1000,
+}, () => {
+  expect.hasAssertions();
+
+  const inbox = { name: "inbox", selected: null };
+
+  expect(
+    ["#/channels/general?page=2", "#/people?page=0", "#/people?page=x"].map((hash) => locationOf(hash).route),
+  ).toStrictEqual([{ name: "missing" }, inbox, inbox]);
+});
+
+it("a profile opened beside a people page keeps the page", { timeout: 1000 }, () => {
+  expect.hasAssertions();
+
+  expect(locationOf("#/people?page=2?profile=ada").route).toStrictEqual({
+    identity: "ada",
+    name: "profile",
+    page: 2,
+  });
+  expect(profileHref({ identity: ADA, route: { name: "people", page: 2 } })).toBe("#/people/ada?page=2");
 });

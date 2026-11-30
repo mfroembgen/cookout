@@ -1,8 +1,8 @@
-import { Array as Arr, Effect, FileSystem, Option, Stdio, String as Str, Stream } from "effect";
-import type { CliResult, CommandLineNeeds } from "../../../testing/server.ts";
+import { Array as Arr, Effect, FileSystem, Option, String as Str } from "effect";
 import {
   TestCookout,
   answer,
+  cliLogIn,
   commandLineServices,
   freshStateFolder,
   runCookout,
@@ -18,12 +18,6 @@ const EXIT_FAILURE = 1;
 const ONE_AT_A_TIME = { concurrency: 1 } as const;
 const POLL_SECONDS = 2;
 const EXPIRY_SECONDS = 60;
-const encoder = new TextEncoder();
-
-function logIn(env: Env, token: string): Effect.Effect<CliResult, never, CommandLineNeeds> {
-  const stdin = Stdio.layerTest({ stdin: Stream.make(encoder.encode(`${token}\n`)) });
-  return runCookout({ args: ["login", "--token"], env }).pipe(Effect.provide(stdin));
-}
 
 const configFolder = Effect.flatMap(FileSystem.FileSystem, (fs) =>
   Effect.orDie(fs.makeTempDirectoryScoped({ prefix: "cookout-config-" })),
@@ -41,7 +35,7 @@ it.effect("inside Claude Code, join uses the Login to join an agent the human ow
       XDG_CONFIG_HOME: yield* configFolder,
     };
     const session = { ...terminal, CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "s1" };
-    yield* logIn(terminal, grace.token);
+    yield* cliLogIn({ approver: grace, env: terminal });
     const steps: readonly (readonly string[])[] = [
       ["message", "post", "grill", "as grace"],
       ["join", "--as", "triage-agent"],
@@ -61,13 +55,13 @@ it.effect("join inside Claude Code prints no agent session token, whether it use
   Effect.gen(function* joinPrintsNoToken() {
     const cookout = yield* TestCookout;
     const grace = yield* cookout.createIdentity("grace", { kind: "human" });
-    const bot = yield* cookout.createIdentity("release-bot");
+    const aide = yield* cookout.createIdentity("release-bot");
     const terminal = {
       COOKOUT_STATE_DIR: yield* freshStateFolder,
       COOKOUT_URL: cookout.url,
       XDG_CONFIG_HOME: yield* configFolder,
     };
-    yield* logIn(terminal, grace.token);
+    yield* cliLogIn({ approver: grace, env: terminal });
     const joins = [
       {
         args: ["join", "--as", "triage-agent", "--display-name", "Triage bot"],
@@ -75,7 +69,7 @@ it.effect("join inside Claude Code prints no agent session token, whether it use
       },
       {
         args: ["join", "--as", "release-bot"],
-        env: { ...terminal, CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "s2", COOKOUT_TOKEN: bot.token },
+        env: { ...terminal, CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "s2", COOKOUT_TOKEN: aide.token },
       },
     ];
     const results = yield* Effect.forEach(joins, runCookout, ONE_AT_A_TIME);
@@ -112,7 +106,7 @@ const noLogin = Effect.gen(function* boxWithNoLogin() {
   return { ada, cookout, env };
 });
 
-it.effect("inside Claude Code with no Login, join prints a link and code, and joins once a person approves", () =>
+it.effect("inside Claude Code with no Login, join prints the approval address and code, and joins once approved", () =>
   Effect.gen(function* joinByBrowser() {
     const { ada, cookout, env } = yield* noLogin;
     const joined = yield* runCookoutWhile({
@@ -123,7 +117,13 @@ it.effect("inside Claude Code with no Login, join prints a link and code, and jo
     });
     const whoami = yield* runCookout({ args: ["whoami"], env });
 
-    expect(joined.stderr).toMatch(new RegExp(`Open ${cookout.url}/#/approve-join/[A-Z0-9-]{9}, check`, "u"));
+    const code = codeIn(joined.stderr);
+
+    expect(joined.stderr).toMatch(
+      new RegExp(`Open ${cookout.url}/#/approve on a device where they're logged in and type the code ${code}`, "u"),
+    );
+    expect(joined.stderr).toContain(`or run \`cookout approve-join ${code}\` there.`);
+    expect(joined.stderr).not.toMatch(new RegExp(`://\\S*${code}`, "u"));
     expect(joined).toMatchObject({
       exitCode: 0,
       stdoutJson: {
@@ -184,11 +184,11 @@ it.effect("join sends COOKOUT_SESSION before the Login, and with no COOKOUT_URL 
   Effect.gen(function* joinPrecedence() {
     const cookout = yield* TestCookout;
     const grace = yield* cookout.createIdentity("grace", { kind: "human" });
-    const bot = yield* cookout.createIdentity("release-bot");
-    const { agentSessionToken } = yield* answer(() => bot.client.join({ as: "release-bot" }));
+    const aide = yield* cookout.createIdentity("release-bot");
+    const { agentSessionToken } = yield* answer(() => aide.client.join({ as: "release-bot" }));
     const terminal = { COOKOUT_URL: cookout.url, XDG_CONFIG_HOME: yield* configFolder };
     const inClaudeCode = { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "s1", COOKOUT_STATE_DIR: yield* freshStateFolder };
-    yield* logIn(terminal, grace.token);
+    yield* cliLogIn({ approver: grace, env: terminal });
     const envs: readonly Env[] = [
       { ...terminal, ...inClaudeCode, COOKOUT_SESSION: agentSessionToken },
       { ...inClaudeCode, XDG_CONFIG_HOME: yield* configFolder },

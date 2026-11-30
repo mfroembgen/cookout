@@ -15,7 +15,6 @@ const HASH_LENGTH = 64;
 const LONGEST = 500;
 const hashA = tokenHash(Str.repeat(HASH_LENGTH)("a"));
 const hashB = tokenHash(Str.repeat(HASH_LENGTH)("b"));
-const hashC = tokenHash(Str.repeat(HASH_LENGTH)("c"));
 const unavailable = { _tag: "StorageUnavailable" };
 
 function description(value: string): Description {
@@ -33,23 +32,21 @@ function described(agent: Identity, text: string): Identity {
 }
 
 it.effect.each(storageLayers)(
-  "storage contract ($adapter): an agent's description is set and kept when listed, found by name or token and rotated",
+  "storage contract ($adapter): an agent's description is set and kept when listed, found by token",
   ({ emptyLayer }) =>
     Effect.gen(function* descriptionKept() {
       const { storage } = yield* openStore(emptyLayer);
       yield* storage.createIdentity(identity("ada", { kind: "human" }), hashA);
       yield* storage.createIdentity(identity("todo-bot", { owner: "ada" }), hashB);
       const set = yield* storage.setDescription(nameOf("todo-bot"), description("Ada's to-dos"));
-      const bot = described(identity("todo-bot", { owner: "ada" }), "Ada's to-dos");
+      const aide = described(identity("todo-bot", { owner: "ada" }), "Ada's to-dos");
       const listed = yield* storage.listIdentities();
       const byToken = yield* storage.findIdentityByTokenHash(hashB);
-      const rotated = yield* storage.replaceToken(nameOf("todo-bot"), hashC);
 
-      expect(set).toStrictEqual({ identity: bot, status: "set" });
-      expect([listed, byToken, rotated]).toStrictEqual([
-        [identity("ada", { kind: "human" }), bot],
-        { identity: bot, status: "active" },
-        { identity: bot, status: "replaced" },
+      expect(set).toStrictEqual({ identity: aide, status: "set" });
+      expect([listed, byToken]).toStrictEqual([
+        [identity("ada", { kind: "human" }), aide],
+        { identity: aide, status: "active" },
       ]);
     }),
 );

@@ -181,13 +181,13 @@ it("a refused reply says so and keeps the thread shown, and its text in the box"
   });
   const close = openAt({ client: writer.client, hash: hashOf(parent) });
   await shownReplies();
-  await writer.rotateToken();
+  await writer.revokeCredential();
 
   sendReply("Too late");
   const alert = await inThread().findByRole("alert");
 
   expect([alert.textContent, await shownReplies(), screen.queryByDisplayValue("Too late")]).toStrictEqual([
-    expect.stringMatching(/^Couldn't post the reply \(token_revoked\)/u),
+    expect.stringMatching(/^Couldn't post the reply \(token_unknown\)/u),
     ["adminFirst reply", "Second reply"],
     screen.getByRole("textbox", { name: "Reply" }),
   ]);
@@ -269,12 +269,12 @@ it("reopening a thread that can no longer be read says so and keeps its replies 
   });
   const { client, refused } = refusalNoticed(reader.client);
   const { close } = await openedThenLeft(client, parent);
-  await reader.rotateToken();
+  await reader.revokeCredential();
 
   const alert = await refusedOnReopen(parent, refused);
 
   expect([alert.textContent, await shownReplies()]).toStrictEqual([
-    expect.stringMatching(/^Couldn't mark the thread read \(token_revoked\)/u),
+    expect.stringMatching(/^Couldn't mark the thread read \(token_unknown\)/u),
     ["adminFirst reply", "Second reply"],
   ]);
 

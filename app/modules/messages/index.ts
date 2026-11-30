@@ -1,7 +1,8 @@
 /**
  * Messages and threads on the wire, shared by the server, the SDK and the web: the `MessageId` brand and its check,
  * `Message` as a union tagged by `kind`, the requests and answers of posting, threads and channel pages, their paths,
- * and the error codes they refuse with.
+ * and the error codes they refuse with. Every read leaves deleted messages out (pages, threads counting only live
+ * replies, search, open threads, receipts, Reactions, Attachments), and reacting to one is 404 `message_not_found`.
  */
 import type { Harness, IdentityName, Owner } from "../identities/index.ts";
 import type { ChannelName } from "../channels/index.ts";
@@ -70,19 +71,17 @@ export interface MessageFields extends WithAttachments {
 export interface TopLevelMessage extends MessageFields {
   readonly kind: "top-level";
   readonly replyCount: number;
-  /** The newest reply in its thread, or `null` if it has none. */
+  /** The newest reply in its thread and when it was posted, both `null` if it has none. */
   readonly latestReplyId: MessageId | null;
-  /** When the newest reply in its thread was posted, or `null` if it has none. */
   readonly latestReplyAt: IsoTime | null;
-  /**
-   * The authors of its thread's replies, once each by name, the latest replier first: at most `shownRepliers`.
-   * Each is the author as stored on their latest reply, so a deleted replier still shows.
-   */
+  /** Its repliers once each, latest first, at most `shownRepliers`: each as on their latest reply, so deleted ones show. */
   readonly repliers: readonly Author[];
-  /** When its thread was closed. Present only while the thread is closed; `closedBy` is present with it. */
+  /** Only while closed: when and by whom. Only while titled: its Thread title (one line, 1–100), who last set it, when. */
   readonly closedAt?: IsoTime;
-  /** Who closed its thread. Present only while the thread is closed; `closedAt` is present with it. */
   readonly closedBy?: IdentityName;
+  readonly title?: string;
+  readonly titleSetBy?: IdentityName;
+  readonly titleSetAt?: IsoTime;
 }
 
 /** Who closed a thread and when, as its top-level message carries it while the thread is closed. */
@@ -154,18 +153,11 @@ export interface MessageResponse {
  */
 export const mentionPattern = /(?<=(?<![\w.@-])@)[a-z0-9-]+(?:\/[a-z0-9-]+)?/gu;
 
-/** The query of a channel page. With no `before`, the page is the newest messages. */
-export interface ListMessagesQuery {
-  /** Only messages before this message ID: pass the first message's ID to read further back. */
-  readonly before?: number;
-  /** 1–200 messages. Default 50. */
-  readonly limit?: number;
-}
-
-/** A page of a channel's top-level messages, oldest first. `hasMore` says older ones remain before the first. */
+/** A page of a channel's threads, the sort's first last. `cursor` (null with no `hasMore`) reads those before it. */
 export interface ListMessagesResponse {
   readonly messages: readonly TopLevelMessage[];
   readonly hasMore: boolean;
+  readonly cursor: string | null;
   /** The read receipts of every message on the page, those not seen yet included. */
   readonly receipts: readonly ReadReceipt[];
 }
@@ -262,8 +254,11 @@ export const pageSize = { default: 50, maximum: 200, minimum: 1 } as const;
 /** `POST /v1/messages`: posts a top-level message or a reply. */
 export const messagesPath = "/v1/messages";
 
-/** `GET /v1/channels/:name/messages?before=<id>&limit=<n>`: a page of the channel's top-level messages. */
+/** `GET /v1/channels/:name/messages?sort=<sort>&cursor=<cursor>&limit=<n>`: a page of the channel's threads. */
 export const channelMessagesPath = "/v1/channels/:name/messages";
+
+/** `DELETE /v1/messages/:id`: deletes a message, and a top-level message's whole thread. */
+export const messagePath = "/v1/messages/:id";
 
 /** `GET /v1/messages/:id/thread`: the thread holding the message. */
 export const threadPath = "/v1/messages/:id/thread";
@@ -282,8 +277,9 @@ export interface TopLevelMessageResponse {
   readonly message: TopLevelMessage;
 }
 
-/** `PUT` closes and `DELETE` reopens the thread holding the message. */
+/** `PUT` closes and `DELETE` reopens the thread holding the message; `PUT` on `titlePath` sets or clears its title. */
 export const closedPath = "/v1/messages/:id/closed";
+export const titlePath = "/v1/messages/:id/title";
 
 /** Open threads, stalest first by `lastActivityAt` (latest message or later reopen); `cursor` is null on the last page. */
 export interface ListOpenThreadsResponse {

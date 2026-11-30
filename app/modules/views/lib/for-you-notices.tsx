@@ -2,15 +2,15 @@ import type { AgentJoinRequests, DeactivatedQuietAgents, DeactivationOffers, Nud
 import type { DeactivatedQuietAgent, DeactivationOffer, InboxAgentJoinRequest, Nudge } from "../../sdk/index.ts";
 import { AgentJoinRequestRow } from "./agent-join-request-row.tsx";
 import type { Identities } from "../../composer/index.ts";
-import { OpenOfferRow } from "./open-offer-row.tsx";
+import { OpenOffers } from "./open-offers.tsx";
 import type { ReactNode } from "react";
-import { UnreadDeactivatedQuietAgentRow } from "./unread-deactivated-quiet-agent-row.tsx";
+import { UnreadDeactivatedQuietAgents } from "./unread-deactivated-quiet-agents.tsx";
 import { UnreadNudgeRow } from "./unread-nudge-row.tsx";
 
 interface NoticeActions {
   readonly nudges: Pick<Nudges, "close" | "markRead">;
   readonly deactivationOffers: Pick<DeactivationOffers, "keep">;
-  readonly deactivatedQuietAgents: Pick<DeactivatedQuietAgents, "hold" | "markRead" | "release">;
+  readonly deactivatedQuietAgents: Pick<DeactivatedQuietAgents, "markRead">;
   readonly identities: Pick<Identities, "actions">;
   readonly agentJoinRequests: AgentJoinRequests;
 }
@@ -19,13 +19,8 @@ interface ForYouNoticesProps {
   readonly nudges: readonly Nudge[];
   readonly offers: readonly DeactivationOffer[];
   readonly deactivated: readonly DeactivatedQuietAgent[];
-  readonly held: readonly DeactivatedQuietAgent[];
   readonly joinRequests: readonly InboxAgentJoinRequest[];
   readonly actions: NoticeActions;
-}
-
-function newestFirst(entries: readonly DeactivatedQuietAgent[]): readonly DeactivatedQuietAgent[] {
-  return entries.toSorted((first, second) => second.id - first.id);
 }
 
 export function ForYouNotices(props: ForYouNoticesProps): ReactNode {
@@ -39,22 +34,16 @@ export function ForYouNotices(props: ForYouNoticesProps): ReactNode {
           requests={actions.agentJoinRequests}
         />
       ))}
-      {newestFirst([...props.deactivated, ...props.held]).map((entry) => (
-        <UnreadDeactivatedQuietAgentRow
-          entries={actions.deactivatedQuietAgents}
-          entry={entry}
-          identities={actions.identities}
-          key={`deactivated ${String(entry.id)}`}
-        />
-      ))}
-      {props.offers.map((offer) => (
-        <OpenOfferRow
-          identities={actions.identities}
-          key={`offer ${String(offer.id)}`}
-          offer={offer}
-          offers={actions.deactivationOffers}
-        />
-      ))}
+      <UnreadDeactivatedQuietAgents
+        deactivated={props.deactivated}
+        entries={actions.deactivatedQuietAgents}
+        identities={actions.identities}
+      />
+      <OpenOffers
+        deactivationOffers={actions.deactivationOffers}
+        identities={actions.identities}
+        offers={props.offers}
+      />
       {props.nudges.map((nudge) => (
         <UnreadNudgeRow key={`nudge ${String(nudge.id)}`} nudge={nudge} nudges={actions.nudges} />
       ))}

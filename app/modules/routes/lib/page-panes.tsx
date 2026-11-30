@@ -25,21 +25,24 @@ export function PagePanes(props: PagePanesProps): ReactNode {
         keymap={stores.keymap}
         me={props.me}
         reading={stores.reading}
+        scheduling={stores.scheduling}
         selected={route.selected}
         unread={stores.unread}
       />
     );
   }
   if (route.name === "login") {
-    return <LoginView returnTo={route.returnTo} session={stores.session} signInRefusal={route.signInRefusal} />;
+    return <LoginView session={stores.session} />;
   }
   return (
     <SettingsView
       composer={stores.composer}
+      displayToggles={stores.displayToggles}
       layout={stores.layout}
       me={props.me}
       section={route.section}
       session={stores.session}
+      sessionList={stores.sessionList}
     />
   );
 }

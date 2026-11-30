@@ -10,6 +10,7 @@ interface NewJoinCode {
   readonly agent: IdentityName;
   readonly createdAt: IsoTime;
   readonly expiresAt: IsoTime;
+  readonly parent?: TokenHash | undefined;
 }
 
 interface RedeemJoinCode {
@@ -24,6 +25,7 @@ interface RedeemJoinCode {
 type JoinCodeRedemption =
   | { readonly status: "gone" }
   | { readonly status: "deactivated"; readonly identity: IdentityName }
+  | { readonly status: "feeder"; readonly identity: IdentityName }
   | { readonly status: "live"; readonly identity: IdentityName; readonly expiresAt: IsoTime }
   | {
       readonly status: "redeemed";
@@ -65,7 +67,11 @@ function sessionFor({ agent, redeem }: Redeeming): IssueAgentSession {
   const { host, idleSeconds, now, sessionHash, sessionUrl } = redeem;
   const expiresAt = renewedExpiry({ idleSeconds, now });
   const session = { expiresAt, hash: sessionHash, identity: agent, idleSeconds, issuedAt: now };
-  return { force: false, session: withOptional(withOptional(session, "host", host), "sessionUrl", sessionUrl) };
+  return {
+    force: false,
+    parent: redeem.codeHash,
+    session: withOptional(withOptional(session, "host", host), "sessionUrl", sessionUrl),
+  };
 }
 
 function redemptionOf({ issue, result }: Issued): JoinCodeRedemption {

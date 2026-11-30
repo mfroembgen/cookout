@@ -1,17 +1,19 @@
-import type { ChannelResponse, IdentityWithTokenResponse } from "@ai-hero/cookout/sdk";
+import type { ChannelResponse, CookoutClient } from "@ai-hero/cookout/sdk";
 import { Context, Effect, Layer, ManagedRuntime, String as Str } from "effect";
 import { CookoutUnderTest, cookoutUnderTest } from "./cookout-under-test.ts";
 import type { Fixtures, Page, PlaywrightTestArgs } from "@playwright/test";
 import type { CookoutUnderTestService } from "./cookout-under-test.ts";
+import type { CreatedIdentity } from "./session.ts";
+import { loginLinkPage } from "./login-link.ts";
 import { requireExampleWebhookCommand } from "./example-command.ts";
 
 interface BrowserRun {
   readonly url: string;
   readonly prefix: string;
-  readonly createAgent: (name: string) => Promise<IdentityWithTokenResponse>;
-  readonly createHuman: (name: string) => Promise<IdentityWithTokenResponse>;
+  readonly createAgent: (name: string) => Promise<CreatedIdentity>;
+  readonly createHuman: (name: string) => Promise<CreatedIdentity>;
   readonly createChannel: (name: string) => Promise<ChannelResponse>;
-  readonly logIn: (token: string) => Promise<void>;
+  readonly logIn: (name: string) => Promise<void>;
   readonly requireExampleCommand: () => Promise<void>;
 }
 
@@ -22,14 +24,19 @@ interface BrowserFixtures {
 const EVENTS_PATH = "/v1/events";
 const bridge = ManagedRuntime.make(Layer.empty);
 
-function logIn(page: Page, url: string): (token: string) => Promise<void> {
-  return (token) =>
+interface LoggingIn {
+  readonly admin: CookoutClient;
+  readonly page: Page;
+  readonly url: string;
+}
+
+function logIn({ admin, page, url }: LoggingIn): (name: string) => Promise<void> {
+  return (name) =>
     bridge.runPromise(
       Effect.gen(function* logInWithStream() {
+        const { link } = yield* Effect.promise(() => admin.createLoginLink(name));
         const streamOpen = page.waitForResponse((response) => Str.includes(EVENTS_PATH)(response.url()));
-        yield* Effect.promise(() => page.goto(url));
-        yield* Effect.promise(() => page.getByLabel("Token").fill(token));
-        yield* Effect.promise(() => page.getByRole("button", { name: "Log in" }).click());
+        yield* Effect.promise(() => page.goto(loginLinkPage({ link, url })));
         yield* Effect.promise(() => streamOpen);
       }),
     );
@@ -40,7 +47,7 @@ function browserRun(cookout: CookoutUnderTestService, page: Page): BrowserRun {
     createAgent: (name) => bridge.runPromise(cookout.createAgent(name)),
     createChannel: (name) => bridge.runPromise(cookout.createChannel(name)),
     createHuman: (name) => bridge.runPromise(cookout.createHuman(name)),
-    logIn: logIn(page, cookout.url),
+    logIn: logIn({ admin: cookout.admin, page, url: cookout.url }),
     prefix: cookout.prefix,
     requireExampleCommand: () => bridge.runPromise(requireExampleWebhookCommand(cookout)),
     url: cookout.url,

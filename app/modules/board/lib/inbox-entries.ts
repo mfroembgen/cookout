@@ -6,12 +6,12 @@ import type {
   DeactivationOffer,
   DeactivationOfferId,
   InboxAgentJoinRequest,
+  InboxAlert,
   InboxHistoryItem,
   InboxHistoryNudge,
   InboxItem,
   MessageId,
   NudgeId,
-  OfflineAlert,
   OfflineAlertId,
   ReadPosition,
   Refusal,
@@ -20,11 +20,11 @@ import type { Place, ReadPositions } from "./read-positions-slice.ts";
 import type { Failure } from "./failure.ts";
 import { placeOfMessage } from "./read-positions-slice.ts";
 
-type InboxEntry = Omit<InboxItem, "message" | "parent"> & {
+interface InboxEntry extends Omit<InboxItem, "message" | "parent"> {
   readonly message: MessageId;
   readonly parent: MessageId;
   readonly place: Place;
-};
+}
 
 type Loaded = { readonly status: "loading" } | { readonly status: "loaded" } | Failure;
 
@@ -42,11 +42,10 @@ interface InboxEntries {
   readonly inbox: Loaded;
   readonly history: Loaded;
   readonly items: ReadonlyMap<MessageId, InboxEntry>;
-  readonly alerts: ReadonlyMap<OfflineAlertId, OfflineAlert>;
+  readonly alerts: ReadonlyMap<OfflineAlertId, InboxAlert>;
   readonly nudges: ReadonlyMap<NudgeId, InboxHistoryNudge>;
   readonly deactivationOffers: ReadonlyMap<DeactivationOfferId, DeactivationOffer>;
   readonly deactivatedQuietAgents: ReadonlyMap<DeactivatedQuietAgentId, DeactivatedQuietAgent>;
-  readonly held: ReadonlySet<DeactivatedQuietAgentId>;
   readonly agentJoinRequests: readonly InboxAgentJoinRequest[];
   readonly refusedJoins: ReadonlyMap<string, Refusal>;
   readonly earlier: EarlierHeld;
@@ -64,9 +63,8 @@ type InboxChange =
       readonly type: "inbox-acked-all";
       readonly request: AckAllRequest;
       readonly readPositions: readonly ReadPosition[];
-      readonly alerts: readonly OfflineAlert[];
+      readonly alerts: readonly InboxAlert[];
     }
-  | { readonly type: "quiet-agent-held"; readonly id: DeactivatedQuietAgentId; readonly held: boolean }
   | { readonly type: "agent-join-answered"; readonly userCode: string; readonly refusal: Refusal | null }
   | { readonly type: "earlier-more"; readonly more: MoreState }
   | {
@@ -96,7 +94,6 @@ const NO_ENTRIES: InboxEntries = {
   deactivatedQuietAgents: new Map(),
   deactivationOffers: new Map(),
   earlier: NO_EARLIER,
-  held: new Set(),
   history: LOADING,
   inbox: LOADING,
   items: new Map(),

@@ -3,7 +3,6 @@ import type {
   ChannelName,
   CookoutEvent,
   DeactivatedQuietAgent,
-  DeactivatedQuietAgentId,
   DeactivationOffer,
   IdentityName,
   InboxAgentJoinRequest,
@@ -36,7 +35,12 @@ function nudgesRead(entries: InboxEntries, read: (nudge: InboxHistoryNudge) => b
   return withPart({ entries, key: "nudges", value });
 }
 
-function threadRead(event: CookoutEvent): MessageId | null {
+function withoutNudgesOf(entries: InboxEntries, thread: MessageId): InboxEntries {
+  const value = withoutWhere({ gone: ({ parent }) => parent.id === thread, held: entries.nudges });
+  return withPart({ entries, key: "nudges", value });
+}
+
+function threadMet(event: CookoutEvent): MessageId | null {
   if (event.type === "thread" && typeof event.parent.closedAt === "string") {
     return event.parent.id;
   }
@@ -46,15 +50,15 @@ function threadRead(event: CookoutEvent): MessageId | null {
   return null;
 }
 
-function readByThread(entries: InboxEntries, change: Change): InboxEntries {
+function metByThread(entries: InboxEntries, change: Change): InboxEntries {
   if (change.type !== "thread" && change.type !== "message") {
     return entries;
   }
-  const thread = threadRead(change);
+  const thread = threadMet(change);
   if (thread === null) {
     return entries;
   }
-  return nudgesRead(entries, ({ parent }) => parent.id === thread);
+  return withoutNudgesOf(entries, thread);
 }
 
 function withoutNudgesIn(entries: InboxEntries, name: ChannelName): InboxEntries {
@@ -62,7 +66,18 @@ function withoutNudgesIn(entries: InboxEntries, name: ChannelName): InboxEntries
   return withPart({ entries, key: "nudges", value });
 }
 
-function nudgesApplied({ change, entries }: Applying): InboxEntries {
+function nudgesGone({ change, entries }: Applying): InboxEntries {
+  if (change.type === "channel-deleted") {
+    return withoutNudgesIn(entries, change.channel.name);
+  }
+  if (change.type === "message-deleted") {
+    return withoutNudgesOf(entries, change.message.id);
+  }
+  return metByThread(entries, change);
+}
+
+function nudgesApplied(applying: Applying): InboxEntries {
+  const { change, entries } = applying;
   if (change.type === "nudge") {
     const value = withAll({ entries: [{ ...change.nudge, read: false }], held: entries.nudges });
     return withPart({ entries, key: "nudges", value });
@@ -71,10 +86,7 @@ function nudgesApplied({ change, entries }: Applying): InboxEntries {
     const read = new Set<number>(change.nudgeIds);
     return nudgesRead(entries, ({ id }) => read.has(id));
   }
-  if (change.type === "channel-deleted") {
-    return withoutNudgesIn(entries, change.channel.name);
-  }
-  return readByThread(entries, change);
+  return nudgesGone(applying);
 }
 
 function offersUpTo(entries: InboxEntries, upTo: number): InboxEntries {
@@ -125,26 +137,10 @@ function offersApplied({ change, entries }: Applying): InboxEntries {
   return entries;
 }
 
-function withHeld(entries: InboxEntries, id: DeactivatedQuietAgentId, held: boolean): InboxEntries {
-  if (entries.held.has(id) === held) {
-    return entries;
-  }
-  const next = new Set(entries.held);
-  if (held) {
-    next.add(id);
-  } else {
-    next.delete(id);
-  }
-  return { ...entries, held: next };
-}
-
 function quietAgentsApplied({ change, entries }: Applying): InboxEntries {
   if (change.type === "deactivated-quiet-agent") {
     const value = withAll({ entries: [change.deactivatedQuietAgent], held: entries.deactivatedQuietAgents });
     return withPart({ entries, key: "deactivatedQuietAgents", value });
-  }
-  if (change.type === "quiet-agent-held") {
-    return withHeld(entries, change.id, change.held);
   }
   return entries;
 }

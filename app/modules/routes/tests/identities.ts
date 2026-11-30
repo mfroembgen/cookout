@@ -1,9 +1,10 @@
-import type { CookoutClient, CreateIdentityRequest, IdentityWithTokenResponse, Token } from "../../sdk/index.ts";
+import type { CookoutClient, CreateIdentityRequest } from "../../sdk/index.ts";
 import { createTestAgent, testAgentDisplayName, testClient } from "../../testing/index.ts";
 import type { ClientMethod } from "./answering.ts";
 import type { Session } from "../../board/index.ts";
 import { createBoardStore } from "../../board/index.ts";
 import { expect } from "vitest";
+import { sessionFromLoginLink } from "../../../../scripts/lib/login-link-session.ts";
 import { waitFor } from "@testing-library/react";
 import { webTestCookout } from "../../../../scripts/web-test-server.ts";
 
@@ -17,8 +18,8 @@ interface Tracked {
 
 interface NewIdentity {
   readonly client: CookoutClient;
-  readonly token: Token;
-  readonly rotateToken: () => Promise<void>;
+  readonly token: string;
+  readonly revokeCredential: () => Promise<void>;
 }
 
 interface Revocable {
@@ -29,7 +30,15 @@ interface Revocable {
 
 interface RevocableView {
   readonly client: CookoutClient;
-  readonly rotateToken: () => Promise<void>;
+  readonly revokeCredential: () => Promise<void>;
+}
+
+function anonymousClient(): CookoutClient {
+  return testClient({ env: {}, url: webTestCookout().url });
+}
+
+function clientWith(token: string): CookoutClient {
+  return testClient({ env: {}, token, url: webTestCookout().url });
 }
 
 function tracked(client: CookoutClient): Tracked {
@@ -61,19 +70,50 @@ function tracked(client: CookoutClient): Tracked {
   };
 }
 
-async function created(by: CookoutClient, request: CreateIdentityRequest): Promise<IdentityWithTokenResponse> {
+async function loginAlertsRead(person: CookoutClient): Promise<void> {
+  const { alerts } = await person.inbox();
+  await Promise.all(
+    alerts.map(async ({ id }) => {
+      await person.markOfflineAlertRead(id);
+    }),
+  );
+}
+
+async function credentialOf(by: CookoutClient, request: CreateIdentityRequest): Promise<string> {
   if (request.kind === "human") {
-    const human = await by.createIdentity(request);
-    return human;
+    const { loginLink } = await by.createIdentity({ ...request, kind: "human" });
+    const session = await sessionFromLoginLink({ link: loginLink.link, url: webTestCookout().url });
+    await loginAlertsRead(clientWith(session));
+    return session;
   }
   const { kind: _kind, ...agent } = request;
-  const agentCreated = await createTestAgent({ by, ...agent });
-  return agentCreated;
+  const { token } = await createTestAgent({ by, ...agent });
+  return token;
 }
 
 interface Refusing {
   readonly client: CookoutClient;
   readonly refused: Promise<unknown>;
+}
+
+async function endCredential({ kind, name }: CreateIdentityRequest, token: string): Promise<void> {
+  if (kind === "human") {
+    const person = clientWith(token);
+    const { sessions } = await person.listIdentitySessions(name);
+    await Promise.all(
+      sessions.map(async ({ id }) => {
+        await person.revokeIdentitySession(name, id);
+      }),
+    );
+    return;
+  }
+  const admin = testClient({ env: {}, token: webTestCookout().adminSession, url: webTestCookout().url });
+  const { agentKeys } = await admin.listAgentKeys(name);
+  await Promise.all(
+    agentKeys.map(async ({ id }) => {
+      await admin.revokeAgentKey(name, id);
+    }),
+  );
 }
 
 export function refusalNoticed(client: CookoutClient): Refusing {
@@ -93,16 +133,8 @@ export function refusalNoticed(client: CookoutClient): Refusing {
   };
 }
 
-export function anonymousClient(): CookoutClient {
-  return testClient({ env: {}, url: webTestCookout().url });
-}
-
-export function clientWith(token: string): CookoutClient {
-  return testClient({ env: {}, token, url: webTestCookout().url });
-}
-
 export function adminClient(): CookoutClient {
-  return clientWith(webTestCookout().adminToken);
+  return clientWith(webTestCookout().adminSession);
 }
 
 export function sessionOf(client: CookoutClient): Session {
@@ -110,13 +142,13 @@ export function sessionOf(client: CookoutClient): Session {
 }
 
 export async function newIdentity(request: CreateIdentityRequest): Promise<NewIdentity> {
-  const { token } = await created(adminClient(), request);
+  const token = await credentialOf(adminClient(), request);
   const { client, settled } = tracked(clientWith(token));
   return {
     client,
-    rotateToken: async () => {
+    revokeCredential: async () => {
       await settled();
-      await adminClient().rotateToken(request.name);
+      await endCredential(request, token);
     },
     token,
   };
@@ -124,12 +156,12 @@ export async function newIdentity(request: CreateIdentityRequest): Promise<NewId
 
 export async function revocableView({ methods, revoked, viewer }: Revocable): Promise<RevocableView> {
   const viewing = await newIdentity({ kind: "human", name: viewer });
-  const rotated = await newIdentity({ kind: "human", name: revoked });
+  const revoking = await newIdentity({ kind: "human", name: revoked });
   const client: CookoutClient = { ...viewing.client };
   for (const method of methods) {
-    Object.assign(client, { [method]: rotated.client[method] });
+    Object.assign(client, { [method]: revoking.client[method] });
   }
-  return { client, rotateToken: rotated.rotateToken };
+  return { client, revokeCredential: revoking.revokeCredential };
 }
 
 export function agentShown(name: string): string {
@@ -139,3 +171,5 @@ export function agentShown(name: string): string {
 export function agentOption(name: string): string {
   return `@${name}${testAgentDisplayName(name)}`;
 }
+
+export { anonymousClient, clientWith };

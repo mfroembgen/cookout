@@ -1,13 +1,13 @@
-import type { AgentCreationCalls, DescriptionCalls } from "../../identities/client.ts";
+import type { AgentCreationCalls, DescriptionCalls, FeederCalls } from "../../identities/client.ts";
 import type {
   CreateIdentityRequest,
   DeactivateIdentityResponse,
+  IdentityKind,
   IdentityResponse,
-  IdentityWithTokenResponse,
+  IdentityWithLoginLinkResponse,
   ListIdentitiesQuery,
   ListIdentitiesResponse,
 } from "../../identities/index.ts";
-import type { LoginCalls, SignInCalls } from "./logins.ts";
 import { getJson, send } from "./request.ts";
 import {
   identitiesPath,
@@ -27,18 +27,28 @@ import {
   isHealthResponse,
   isIdentityMessageCountResponse,
   isIdentityResponse,
-  isIdentityWithTokenResponse,
+  isIdentityWithLoginLinkResponse,
   isListIdentitiesResponse,
 } from "./generated/validators.js";
-import { loginCalls, signInCalls } from "./logins.ts";
 import type { ClientConnection } from "./request.ts";
 import type { HealthResponse } from "../../http/index.ts";
 import type { IdentityAvatarCalls } from "./avatars.ts";
 import type { IdentityDeletionCalls } from "./call-groups.ts";
+import type { LoginCalls } from "./logins.ts";
 import type { TriggerCalls } from "./triggers.ts";
 import { avatarCalls } from "./avatars.ts";
 import { healthPath } from "../../http/index.ts";
+import { identityFeederPath } from "../../identities/feeders.ts";
+import { loginCalls } from "./logins.ts";
 import { triggerCalls } from "./triggers.ts";
+
+type CreatedIdentity<Kind extends IdentityKind> = Kind extends "agent"
+  ? IdentityResponse
+  : IdentityWithLoginLinkResponse;
+
+type CreateIdentityCall = <Kind extends IdentityKind>(
+  request: CreateIdentityRequest & { readonly kind: Kind },
+) => Promise<CreatedIdentity<Kind>>;
 
 interface IdentityCalls {
   readonly health: () => Promise<HealthResponse>;
@@ -46,14 +56,35 @@ interface IdentityCalls {
   readonly login: () => Promise<IdentityResponse>;
   readonly logout: () => Promise<IdentityResponse>;
   readonly listIdentities: (query?: ListIdentitiesQuery) => Promise<ListIdentitiesResponse>;
-  readonly createIdentity: (request: CreateIdentityRequest) => Promise<IdentityWithTokenResponse>;
-  readonly rotateToken: (name: string) => Promise<IdentityWithTokenResponse>;
+  readonly createIdentity: CreateIdentityCall;
+  readonly rotateToken: (name: string) => Promise<never>;
   readonly deactivateIdentity: (name: string) => Promise<DeactivateIdentityResponse>;
-  readonly reactivateIdentity: (name: string) => Promise<IdentityWithTokenResponse>;
+  readonly reactivateIdentity: (name: string) => Promise<IdentityResponse>;
   readonly makeAdmin: (name: string) => Promise<IdentityResponse>;
   readonly removeAdmin: (name: string) => Promise<IdentityResponse>;
   readonly setDisplayName: (name: string, displayName: string | null) => Promise<IdentityResponse>;
   readonly transferAgent: (agent: string, owner: string) => Promise<IdentityResponse>;
+}
+
+function isCreated<Kind extends IdentityKind>(kind: Kind) {
+  return (answer: unknown): answer is CreatedIdentity<Kind> => {
+    if (kind === "agent") {
+      return isIdentityResponse(answer);
+    }
+    return isIdentityWithLoginLinkResponse(answer);
+  };
+}
+
+function createIdentityCall(server: ClientConnection): CreateIdentityCall {
+  return async (body) => {
+    const created = await send(server, {
+      body,
+      isExpected: isCreated(body.kind),
+      method: "POST",
+      path: identitiesPath,
+    });
+    return created;
+  };
 }
 
 function sessionCall(server: ClientConnection, method: "POST" | "DELETE") {
@@ -63,11 +94,35 @@ function sessionCall(server: ClientConnection, method: "POST" | "DELETE") {
   };
 }
 
-function adminCall(server: ClientConnection, method: "PUT" | "DELETE") {
-  return async (name: string): Promise<IdentityResponse> => {
+interface NameCall<Answer> {
+  readonly isExpected: (body: unknown) => body is Answer;
+  readonly method: "PUT" | "DELETE" | "POST";
+  readonly path: string;
+}
+
+function nameCall<Answer>(
+  server: ClientConnection,
+  { isExpected, method, path }: NameCall<Answer>,
+): (name: string) => Promise<Answer> {
+  return async (name: string): Promise<Answer> => {
     const params = { name };
-    const answer = await send(server, { isExpected: isIdentityResponse, method, params, path: identityAdminPath });
+    const answer = await send(server, { isExpected, method, params, path });
     return answer;
+  };
+}
+
+function flagCall(
+  server: ClientConnection,
+  method: "PUT" | "DELETE",
+  path: string,
+): (name: string) => Promise<IdentityResponse> {
+  return nameCall(server, { isExpected: isIdentityResponse, method, path });
+}
+
+function feederCalls(server: ClientConnection): FeederCalls<IdentityResponse> {
+  return {
+    makeFeeder: flagCall(server, "PUT", identityFeederPath),
+    removeFeeder: flagCall(server, "DELETE", identityFeederPath),
   };
 }
 
@@ -148,7 +203,7 @@ function deactivationCalls(server: ClientConnection): Pick<IdentityCalls, "deact
     },
     reactivateIdentity: async (name) => {
       const reactivated = await send(server, {
-        isExpected: isIdentityWithTokenResponse,
+        isExpected: isIdentityResponse,
         method: "POST",
         params: { name },
         path: identityReactivatePath,
@@ -181,17 +236,13 @@ function deletionCalls(server: ClientConnection): IdentityDeletionCalls {
   };
 }
 
+function neverAnswered(_answer: unknown): _answer is never {
+  return false;
+}
+
 function ownIdentityCalls(server: ClientConnection): IdentityCalls & IdentityDeletionCalls {
   return {
-    createIdentity: async (body) => {
-      const created = await send(server, {
-        body,
-        isExpected: isIdentityWithTokenResponse,
-        method: "POST",
-        path: identitiesPath,
-      });
-      return created;
-    },
+    createIdentity: createIdentityCall(server),
     ...deactivationCalls(server),
     ...deletionCalls(server),
     health: async () => {
@@ -209,17 +260,9 @@ function ownIdentityCalls(server: ClientConnection): IdentityCalls & IdentityDel
     },
     login: sessionCall(server, "POST"),
     logout: sessionCall(server, "DELETE"),
-    makeAdmin: adminCall(server, "PUT"),
-    removeAdmin: adminCall(server, "DELETE"),
-    rotateToken: async (name) => {
-      const rotated = await send(server, {
-        isExpected: isIdentityWithTokenResponse,
-        method: "POST",
-        params: { name },
-        path: identityTokenPath,
-      });
-      return rotated;
-    },
+    makeAdmin: flagCall(server, "PUT", identityAdminPath),
+    removeAdmin: flagCall(server, "DELETE", identityAdminPath),
+    rotateToken: nameCall(server, { isExpected: neverAnswered, method: "POST", path: identityTokenPath }),
     setDisplayName: setDisplayNameCall(server),
     transferAgent: transferAgentCall(server),
     whoami: async () => {
@@ -234,21 +277,22 @@ function identityCalls(
 ): IdentityCalls &
   IdentityDeletionCalls &
   DescriptionCalls<IdentityResponse> &
+  FeederCalls<IdentityResponse> &
   AgentCreationCalls<IdentityResponse> &
   LoginCalls &
-  SignInCalls &
   TriggerCalls &
   IdentityAvatarCalls {
   return {
     ...avatarCalls(server),
     ...agentCreationCalls(server),
     ...loginCalls(server),
-    ...signInCalls(server),
     ...ownIdentityCalls(server),
     ...descriptionCalls(server),
+    ...feederCalls(server),
     ...triggerCalls(server),
   };
 }
 
 export { identityCalls };
+export type { CreateIdentityCall };
 export type { CallGroups } from "./call-groups.ts";

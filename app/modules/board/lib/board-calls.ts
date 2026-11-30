@@ -1,3 +1,4 @@
+import type { Answered, DeletingClient, MessageDeleting } from "./message-deleting.ts";
 import type { AskedFrom, SubscriptionChange, SubscriptionsClient } from "./subscriptions-slice.ts";
 import type {
   Channel,
@@ -6,6 +7,7 @@ import type {
   CookoutEvent,
   CreateChannelRequest,
   IsoTime,
+  Message,
   MessageId,
   SearchRequest,
   SubscriptionResponse,
@@ -18,12 +20,21 @@ import type {
   ScheduledMessage,
   ScheduledMessageId,
 } from "../../scheduled-messages/index.ts";
+import type { SetTitle, TitleAsking, TitlingClient } from "./thread-titling.ts";
+import { createTitleAsking, titleRefusal } from "./thread-titling.ts";
 import type { SearchAnswer } from "../../search/web.ts";
+import type { SessionListCalls } from "./session-list.ts";
+import type { SessionsClient } from "./session-calls.ts";
 import { createMessageAcks } from "./message-acks.ts";
+import { createMessageDeleting } from "./message-deleting.ts";
 import { createThreadClosing } from "./thread-closing.ts";
 import { refusedAs } from "./subscriptions-slice.ts";
+import { sessionCalls } from "./session-calls.ts";
 
 type CallsClient = ClosingClient &
+  SessionsClient &
+  DeletingClient &
+  TitlingClient &
   SubscriptionsClient &
   Pick<
     CookoutClient,
@@ -40,12 +51,17 @@ type CallsClient = ClosingClient &
 
 type ScheduleChange = "pause" | "resume" | "remove";
 
-interface BoardCalls {
+interface BoardCalls extends SessionListCalls, TitleAsking {
   readonly createChannel: (request: CreateChannelRequest) => Promise<Channel>;
   readonly setSubscribed: (channel: ChannelName, subscribed: boolean, from: AskedFrom) => void;
   readonly close: (messageId: MessageId) => void;
   readonly reopen: (messageId: MessageId) => void;
   readonly closingRefusal: () => ClosingRefusal | null;
+  readonly setTitle: SetTitle;
+  readonly askDelete: (message: Message) => void;
+  readonly cancelDelete: () => void;
+  readonly deleteMessage: (messageId: MessageId, answered: Answered) => void;
+  readonly deleting: () => MessageDeleting;
   readonly ack: (id: MessageId) => void;
   readonly search: (request: SearchRequest) => Promise<SearchAnswer>;
   readonly createScheduledMessage: (request: CreateScheduledMessageRequest) => Promise<ScheduledMessage>;
@@ -138,6 +154,21 @@ function scheduleCalls({ client, heard }: CallsOptions): ScheduleCalls {
   };
 }
 
+function titleCalls(options: CallsOptions): Pick<BoardCalls, "setTitle" | keyof TitleAsking> {
+  return {
+    ...createTitleAsking(options.changed),
+    setTitle: async (messageId, title) => {
+      try {
+        const { message } = await options.client.setThreadTitle(messageId, title);
+        options.heard({ parent: message, type: "thread" });
+        return null;
+      } catch (error: unknown) {
+        return titleRefusal(error);
+      }
+    },
+  };
+}
+
 function createBoardCalls(options: CallsOptions): BoardCalls {
   const { client, heard } = options;
   const closing = createThreadClosing({
@@ -147,9 +178,20 @@ function createBoardCalls(options: CallsOptions): BoardCalls {
     client,
     refused: options.changed,
   });
+  const deleting = createMessageDeleting({
+    changed: options.changed,
+    client,
+    deleted: (message) => {
+      heard({ message, type: "message-deleted" });
+    },
+  });
   return {
     ...scheduleCalls(options),
+    ...titleCalls(options),
+    ...sessionCalls(client),
     ack: createMessageAcks(client),
+    askDelete: deleting.askDelete,
+    cancelDelete: deleting.cancelDelete,
     close: closing.close,
     closingRefusal: closing.refusal,
     createChannel: async (request) => {
@@ -158,6 +200,8 @@ function createBoardCalls(options: CallsOptions): BoardCalls {
       heard({ subscription: { channel: channel.name, subscribed: true }, type: "subscription" });
       return channel;
     },
+    deleteMessage: deleting.deleteMessage,
+    deleting: deleting.deleting,
     previewScheduledMessage: async (query) => {
       const { nextRuns } = await client.previewScheduledMessage(query);
       return nextRuns;
@@ -173,4 +217,13 @@ function createBoardCalls(options: CallsOptions): BoardCalls {
 
 type ThreadClosing = Pick<BoardCalls, "close" | "reopen">;
 
-export { type BoardCalls, type CallsClient, type ScheduleChange, type ThreadClosing, createBoardCalls };
+type MessageDeletes = Pick<BoardCalls, "askDelete" | "cancelDelete" | "deleteMessage">;
+
+export {
+  type BoardCalls,
+  type CallsClient,
+  type MessageDeletes,
+  type ScheduleChange,
+  type ThreadClosing,
+  createBoardCalls,
+};

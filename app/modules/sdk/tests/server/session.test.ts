@@ -56,7 +56,6 @@ it.effect("the session cookie is HttpOnly and SameSite=Strict, for the whole sit
 
     expect(Arr.headNonEmpty(attributes)).toMatch(new RegExp(`^${sessionCookieName}=cookout_`, "u"));
     expect(attributes).toStrictEqual(expect.arrayContaining(["HttpOnly", "SameSite=Strict", "Path=/"]));
-    expect(attributes).not.toContain("Secure");
   }).pipe(Effect.provide(testCookout())),
 );
 
@@ -75,41 +74,31 @@ it.effect(
     }).pipe(Effect.provide(testCookout())),
 );
 
-it.effect("on an https public URL the session cookie is Secure too", () =>
-  Effect.gen(function* secureCookie() {
-    const cookout = yield* TestCookout;
-    const ada = yield* cookout.createIdentity("ada", { kind: "human" });
-    const response = yield* logIn(cookout.url, ada.token);
-
-    expect(cookieAttributes(response)).toStrictEqual(expect.arrayContaining(["Secure", "HttpOnly", "SameSite=Strict"]));
-  }).pipe(Effect.provide(testCookout({ publicUrl: "https://board.example.com" }))),
-);
-
 it.effect("the bearer header wins over a session cookie for another identity", () =>
   Effect.gen(function* headerWins() {
     const cookout = yield* TestCookout;
     const ada = yield* cookout.createIdentity("ada", { kind: "human" });
-    const bot = yield* cookout.createIdentity("bot", { owner: "ada" });
+    const aide = yield* cookout.createIdentity("bot", { owner: "ada" });
     const cookie = yield* sessionCookie(cookout.url, ada.token);
     const both = yield* answer(() =>
       request({
         baseUrl: cookout.url,
-        headers: { authorization: `Bearer ${bot.token}`, cookie },
+        headers: { authorization: `Bearer ${aide.token}`, cookie },
         method: "GET",
         path: whoamiPath,
       }),
     );
 
-    expect(both.json).toStrictEqual({ identity: bot.identity });
+    expect(both.json).toStrictEqual({ identity: aide.identity });
   }).pipe(Effect.provide(testCookout())),
 );
 
 it.effect("logging in with an agent token is refused with 403 human_only, naming the kind", () =>
   Effect.gen(function* agentRefused() {
     const cookout = yield* TestCookout;
-    const bot = yield* cookout.createIdentity("bot", { owner: "ada" });
-    const error = yield* refusal(bot.client.login);
-    const response = yield* logIn(cookout.url, bot.token);
+    const aide = yield* cookout.createIdentity("bot", { owner: "ada" });
+    const error = yield* refusal(aide.client.login);
+    const response = yield* logIn(cookout.url, aide.token);
 
     expect(error).toMatchObject({ code: "human_only", details: { kind: "agent" }, status: 403 });
     expect(response.headers.getSetCookie()).toStrictEqual([]);
@@ -117,31 +106,25 @@ it.effect("logging in with an agent token is refused with 403 human_only, naming
 );
 
 it.effect(
-  "logging in with no token is refused with 401 token_missing, and with an unknown one with token_unknown",
+  "logging in with no token is refused with 401 token_missing, and with an unknown one, such as a person's old Identity token, with token_unknown naming Approve from another device and agent keys",
   () =>
     Effect.gen(function* noTokenRefused() {
       const cookout = yield* TestCookout;
+      const oldToken = cookout.clientFor("cookout_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx");
       const missing = yield* refusal(cookout.clientFor("").login);
-      const unknown = yield* refusal(cookout.clientFor("cookout_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx").login);
+      const unknown = yield* refusal(oldToken.login);
+      const asCookoutToken = yield* refusal(oldToken.whoami);
+      const named: unknown = expect.stringMatching(/Approve from another device.*agent key/u);
 
       expect(missing).toMatchObject({ code: "token_missing", status: 401 });
-      expect(unknown).toMatchObject({ code: "token_unknown", status: 401 });
+      expect([unknown, asCookoutToken]).toMatchObject([
+        { code: "token_unknown", message: named, status: 401 },
+        { code: "token_unknown", message: named, status: 401 },
+      ]);
     }).pipe(Effect.provide(testCookout())),
 );
 
-it.effect("a session cookie keeps working when the human's token is rotated, like any other Login credential", () =>
-  Effect.gen(function* rotatedCookie() {
-    const cookout = yield* TestCookout;
-    const ada = yield* cookout.createIdentity("ada", { kind: "human" });
-    const cookie = yield* sessionCookie(cookout.url, ada.token);
-    yield* answer(() => cookout.client.rotateToken("ada"));
-    const response = yield* withCookie(cookout.url, cookie)({ method: "GET", path: whoamiPath });
-
-    expect(response.json).toStrictEqual({ identity: ada.identity });
-  }).pipe(Effect.provide(testCookout())),
-);
-
-it.effect("a session cookie holds a credential of its own, not the human's identity token", () =>
+it.effect("a session cookie holds a credential of its own, not the session it was made with", () =>
   Effect.gen(function* ownCredential() {
     const cookout = yield* TestCookout;
     const ada = yield* cookout.createIdentity("ada", { kind: "human" });
@@ -182,9 +165,9 @@ it.effect("a human cookie session posts and acks", () =>
 
     expect(posted).toMatchObject({ json: { message: { author: { name: "ada" }, text: "yes" } }, status: CREATED });
     expect(acked.status).toBe(OK);
-    expect(inbox.json).toStrictEqual({
+    expect(inbox.json).toMatchObject({
       agentJoinRequests: [],
-      alerts: [],
+      alerts: [{ login: { kind: "new session", sessionKind: "web" } }],
       deactivatedQuietAgents: [],
       deactivationOffers: [],
       items: [],

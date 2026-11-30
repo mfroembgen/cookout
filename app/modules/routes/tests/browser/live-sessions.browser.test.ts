@@ -1,7 +1,7 @@
 import type { Browser, Page } from "@playwright/test";
 import { adminClient, newIdentity } from "./people.ts";
 import { test as base, expect } from "@playwright/test";
-import { inDialog, inPane, inProfile } from "./regions.ts";
+import { inDialog, inProfile } from "./regions.ts";
 import { logInWithStream } from "./login.ts";
 import { probeFixtures } from "./probe.ts";
 import { unique } from "./names.ts";
@@ -38,12 +38,12 @@ async function newAdmin(): Promise<string> {
   return token;
 }
 
-test("an admin revoking an agent's session in one browser shows at once in its owner's Settings in another", async ({
+test("an admin revoking an agent's session in one browser shows at once on the agent's profile in its owner's", async ({
   browser,
 }) => {
   const agent = unique("browser-live-sessions-bot");
-  const ownerPage = await openAs({ browser, hash: "#/settings/agents", token: await ownerWithSession() });
-  const card = inPane(ownerPage).getByRole("group", { exact: true, name: `@${agent}` });
+  const ownerPage = await openAs({ browser, hash: `#/people/${agent}`, token: await ownerWithSession() });
+  const card = inProfile(ownerPage);
 
   await expect(card).toContainText("Joined from laptop");
 

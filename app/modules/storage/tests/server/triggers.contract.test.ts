@@ -1,4 +1,4 @@
-import { Effect, String as Str } from "effect";
+import { Array as Arr, Effect, String as Str } from "effect";
 import type { Storage, StorageUnavailable } from "../../server.ts";
 import { expect, it } from "@effect/vitest";
 import {
@@ -81,6 +81,27 @@ it.effect.each(storageLayers)(
 );
 
 it.effect.each(storageLayers)(
+  "storage contract ($adapter): a skipped call keeps why it was skipped, and a later answered one replaces it",
+  ({ layer }) =>
+    Effect.gen(function* skippedKept() {
+      const { storage } = yield* openStore(layer);
+      yield* boardOf(storage);
+      yield* storage.setTrigger(TRIAGE, { token: FIRST_TOKEN, url: ROUTINE_URL });
+      yield* storage.recordTriggerResult(TRIAGE, { at: FAILED_AT, ok: true, skipped: "agent_session_live" });
+      const skipped = yield* storage.listTriggers([TRIAGE]);
+      yield* storage.recordTriggerResult(TRIAGE, { at: CLEARED_AT, ok: true, status: OK });
+      const answered = yield* storage.listTriggers([TRIAGE]);
+
+      const lastResults = Arr.map([...skipped, ...answered], ({ lastResult }) => lastResult);
+
+      expect(lastResults).toStrictEqual([
+        { at: FAILED_AT, ok: true, skipped: "agent_session_live" },
+        { at: CLEARED_AT, ok: true, status: OK },
+      ]);
+    }),
+);
+
+it.effect.each(storageLayers)(
   "storage contract ($adapter): a result with no answer keeps its error, and a later one replaces it",
   ({ layer }) =>
     Effect.gen(function* resultsKept() {
@@ -94,6 +115,33 @@ it.effect.each(storageLayers)(
 
       expect(timedOut).toMatchObject({ lastResult: { at: FAILED_AT, error: "timed out after 10 s", ok: false } });
       expect(succeeded).toMatchObject({ lastResult: { at: CLEARED_AT, ok: true, status: OK } });
+    }),
+);
+
+const FAILURE = { error: "anthropic-version: header is required", status: SERVER_ERROR };
+const ADA = nameOf("ada");
+
+it.effect.each(storageLayers)(
+  "storage contract ($adapter): a failed answer keeps both its status and its error message, in the result and the alert",
+  ({ layer }) =>
+    Effect.gen(function* statusAndMessage() {
+      const { storage } = yield* openStore(layer);
+      yield* boardOf(storage);
+      yield* storage.setTrigger(TRIAGE, { token: FIRST_TOKEN, url: ROUTINE_URL });
+      yield* storage.recordTriggerResult(TRIAGE, { at: FAILED_AT, ok: false, ...FAILURE });
+      const stored = yield* storage.findTrigger(TRIAGE);
+      const trigger = { message: messageId(FIRST_MESSAGE), ...FAILURE };
+      yield* storage.recordOfflineAlert({
+        agent: TRIAGE,
+        offlineReason: "trigger failed",
+        owner: ADA,
+        raisedAt: FAILED_AT,
+        trigger,
+      });
+      const listed = yield* storage.listAlerts(ADA);
+
+      expect(stored).toMatchObject({ lastResult: { at: FAILED_AT, ok: false, ...FAILURE } });
+      expect(Arr.map(listed, (each) => "trigger" in each && each.trigger)).toStrictEqual([trigger]);
     }),
 );
 
@@ -114,7 +162,7 @@ it.effect.each(storageLayers)(
       });
       const backOnline = yield* storage.markBackOnline(TRIAGE, CLEARED_AT);
       const cleared = yield* storage.markTriggerAlertsCleared(TRIAGE, CLEARED_AT);
-      const listed = yield* storage.listOfflineAlerts(owner);
+      const listed = yield* storage.listAlerts(owner);
 
       expect([raised, backOnline]).toMatchObject([{ offlineReason: "trigger failed", trigger }, []]);
       expect([cleared, listed]).toStrictEqual([

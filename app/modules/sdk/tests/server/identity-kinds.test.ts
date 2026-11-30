@@ -1,6 +1,6 @@
-import { Array as Arr, Effect } from "effect";
+import { Array as Arr, Effect, Order, Record as Rec } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
-import { TestCookout, answer, refusal, testCookout } from "../../../testing/server.ts";
+import { TestCookout, answer, loginLinkSession, refusal, testCookout } from "../../../testing/server.ts";
 import { expect, it } from "@effect/vitest";
 import type { TestCookoutService } from "../../../testing/server.ts";
 import { createTestAgent } from "../../../testing/index.ts";
@@ -20,7 +20,7 @@ function postRawIdentity(
   body: string,
 ): Effect.Effect<RawAnswer, never, HttpClient.HttpClient> {
   return HttpClientRequest.post(`${cookout.url}${identitiesPath}`).pipe(
-    HttpClientRequest.setHeader("authorization", `Bearer ${cookout.adminToken}`),
+    HttpClientRequest.setHeader("authorization", `Bearer ${cookout.adminSession}`),
     HttpClientRequest.bodyText(body, "application/json"),
     HttpClient.execute,
     Effect.flatMap((response) => Effect.map(response.json, (json) => ({ json, status: response.status }))),
@@ -28,12 +28,14 @@ function postRawIdentity(
   );
 }
 
-it.effect("an admin creates a human identity, which has no owner", () =>
+it.effect("an admin creates a human identity, which has no owner, and gets only a login link for it", () =>
   Effect.gen(function* createHuman() {
     const cookout = yield* TestCookout;
     const created = yield* answer(() => cookout.client.createIdentity({ kind: "human", name: "ada" }));
-    const whoami = yield* answer(cookout.clientFor(created.token).whoami);
+    const session = yield* loginLinkSession({ link: created.loginLink.link, url: cookout.url });
+    const whoami = yield* answer(cookout.clientFor(session).whoami);
 
+    expect(Arr.sort(Rec.keys(created), Order.String)).toStrictEqual(["identity", "loginLink"]);
     expect(created.identity).toStrictEqual({ admin: false, createdAt: BOOT, kind: "human", name: "ada" });
     expect(whoami).toStrictEqual({ identity: created.identity });
   }).pipe(Effect.provide(testCookout())),
@@ -70,22 +72,23 @@ it.effect("a human with an owner is refused with 400", () =>
   }).pipe(Effect.provide(testCookout())),
 );
 
-it.effect("an identity keeps the kind it was created with, through a second create and a token rotation", () =>
+it.effect("an identity keeps the kind it was created with, through a second create and a refused rotation", () =>
   Effect.gen(function* kindNeverChanges() {
     const cookout = yield* TestCookout;
     const human = yield* answer(() => cookout.client.createIdentity({ kind: "human", name: "ada" }));
+    const session = yield* loginLinkSession({ link: human.loginLink.link, url: cookout.url });
     const agent = yield* answer(() => createTestAgent({ by: cookout.client, displayName: "bot", name: "bot" }));
     const recreated = yield* refusal(() => createTestAgent({ by: cookout.client, displayName: "ada", name: "ada" }));
-    const rotated = yield* Effect.forEach(
-      ["ada", "bot"],
-      (name) => answer(() => cookout.client.rotateToken(name)),
+    const agentRotated = yield* refusal(() => cookout.client.rotateToken("bot"));
+    const now = yield* Effect.forEach(
+      [session, agent.token],
+      (token) => answer(cookout.clientFor(token).whoami),
       ONE_AT_A_TIME,
     );
-    const now = yield* Effect.forEach(rotated, ({ token }) => answer(cookout.clientFor(token).whoami), ONE_AT_A_TIME);
 
     expect(recreated).toMatchObject({ code: "identity_exists", status: 409 });
-    expect(Arr.map(rotated, ({ identity }) => identity)).toStrictEqual([human.identity, agent.identity]);
-    expect(Arr.map(now, ({ identity }) => identity.kind)).toStrictEqual(["human", "agent"]);
+    expect(agentRotated).toMatchObject({ code: "agent_keys_instead", status: 409 });
+    expect(Arr.map(now, ({ identity }) => identity)).toStrictEqual([human.identity, agent.identity]);
   }).pipe(Effect.provide(testCookout())),
 );
 

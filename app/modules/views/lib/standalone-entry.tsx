@@ -25,7 +25,14 @@ interface StandaloneEntryProps {
 export function StandaloneEntry(props: StandaloneEntryProps): ReactNode {
   const { message } = props;
   const { agent, displayName, note, presence, profileHref } = useAuthor(message.author);
-  const menu = useMessageMenu({ closing: props.closing, me: props.me, menu: props.menu, message, threadParent: null });
+  const menu = useMessageMenu({
+    closing: props.closing,
+    me: props.me,
+    menu: props.menu,
+    message,
+    threadParent: null,
+    titling: false,
+  });
   const handleReply = useReplyAction({ me: props.me, message, reply: props.reply });
   return (
     <StandaloneMessage
@@ -47,9 +54,11 @@ export function StandaloneEntry(props: StandaloneEntryProps): ReactNode {
       threadHref={null}
       threadOnHover={false}
       time={useMessageTime({ message, parent: null, receipts: props.receipts })}
+      spaced={false}
+      title={null}
       unreadLine={false}
     >
-      <MessageContent me={props.me} message={message} />
+      <MessageContent me={props.me} message={message} opened={false} />
     </StandaloneMessage>
   );
 }

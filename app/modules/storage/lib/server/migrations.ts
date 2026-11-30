@@ -1,20 +1,31 @@
 import {
+  ADMIN_SETTING_MIGRATION,
+  AGENT_KEYS_MIGRATION,
+  AGENT_SUBSCRIPTIONS_MIGRATION,
   ATTACHMENTS_MIGRATION,
   ATTACHMENT_SIZES_MIGRATION,
+  CALL_TIMES_MIGRATION,
+  CREDENTIAL_LINEAGE_MIGRATION,
+  LOGIN_ALERTS_MIGRATION,
+  LOGIN_ALERT_AGENT_MIGRATION,
+  LOGIN_ALERT_VIA_MIGRATION,
+  LOGIN_EXPIRY_MIGRATION,
+  LOGIN_LINKS_MIGRATION,
+  LOGIN_REQUEST_KINDS_MIGRATION,
+  REQUEST_ORIGINS_MIGRATION,
   SEARCH_MIGRATION,
+  SECRETS_KEY_MIGRATION,
   TRIGGERS_MIGRATION,
   TRIGGER_HEADERS_MIGRATION,
+  TRIGGER_SKIPPED_MIGRATION,
 } from "./feature-migrations.ts";
 import { DEACTIVATED_QUIET_AGENTS_MIGRATION, DEACTIVATION_OFFERS_MIGRATION } from "./deactivation-offers-sqlite.ts";
-import { Effect, FileSystem, Schema } from "effect";
+import { MOVING_OVER_MIGRATION } from "./moving-over.ts";
 import { NUDGES_MIGRATION } from "./nudges-sqlite.ts";
 import { OFFLINE_ALERTS_MIGRATION } from "./offline-alerts.ts";
 import { REACTIONS_MIGRATION } from "./reactions-sqlite.ts";
 import { READ_RECEIPTS_MIGRATION } from "./read-receipts-sqlite.ts";
-import type { Scope } from "effect";
-import type { SqliteDatabase } from "./adapters/sqlite.ts";
-import { StorageUnavailable } from "./errors.ts";
-import { openSqlite } from "./adapters/sqlite.ts";
+import { SETUP_LINKS_MIGRATION } from "./setup-links.ts";
 
 const migrations: readonly string[] = [
   `CREATE TABLE message_id_sequence (
@@ -232,51 +243,31 @@ const migrations: readonly string[] = [
   `ALTER TABLE agent_session_tokens ADD COLUMN session_url TEXT;
    ALTER TABLE agent_join_requests ADD COLUMN session_url TEXT;`,
   "ALTER TABLE identities ADD COLUMN avatar TEXT;",
+  "ALTER TABLE login_credentials ADD COLUMN made_with TEXT;",
+  "ALTER TABLE agent_join_requests ADD COLUMN denied_at TEXT;",
+  TRIGGER_SKIPPED_MIGRATION,
+  `ALTER TABLE messages ADD COLUMN deleted_at TEXT;
+   ALTER TABLE messages ADD COLUMN deleted_by TEXT;`,
+  ADMIN_SETTING_MIGRATION,
+  "CREATE TABLE avatars_to_remove (id TEXT PRIMARY KEY) STRICT;",
+  `ALTER TABLE messages ADD COLUMN title TEXT;
+   ALTER TABLE messages ADD COLUMN title_set_by TEXT;
+   ALTER TABLE messages ADD COLUMN title_set_at TEXT;`,
+  CALL_TIMES_MIGRATION,
+  LOGIN_EXPIRY_MIGRATION,
+  SECRETS_KEY_MIGRATION,
+  REQUEST_ORIGINS_MIGRATION,
+  CREDENTIAL_LINEAGE_MIGRATION,
+  LOGIN_REQUEST_KINDS_MIGRATION,
+  LOGIN_LINKS_MIGRATION,
+  LOGIN_ALERTS_MIGRATION,
+  AGENT_SUBSCRIPTIONS_MIGRATION,
+  LOGIN_ALERT_VIA_MIGRATION,
+  AGENT_KEYS_MIGRATION,
+  "ALTER TABLE identities ADD COLUMN feeder INTEGER NOT NULL DEFAULT 0 CHECK (feeder IN (0, 1));",
+  LOGIN_ALERT_AGENT_MIGRATION,
+  SETUP_LINKS_MIGRATION,
+  MOVING_OVER_MIGRATION,
 ];
 
-const UserVersionRow = Schema.Struct({ user_version: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)) });
-
-const decodeUserVersion = (row: unknown) =>
-  Schema.decodeUnknownEffect(UserVersionRow)(row).pipe(
-    Effect.mapError(() => new StorageUnavailable({ message: "The database has no readable schema version." })),
-  );
-
-const tooNew = (current: number) =>
-  new StorageUnavailable({
-    message: `The database is at schema version ${current}, newer than this cookout (${migrations.length}). Upgrade cookout.`,
-  });
-
-const apply = (db: SqliteDatabase, sql: string, version: number) =>
-  db.transaction(db.exec(`${sql}\nPRAGMA user_version = ${version};`));
-
-const migrate = (db: SqliteDatabase): Effect.Effect<void, StorageUnavailable> =>
-  Effect.gen(function* () {
-    const { user_version: current } = yield* db.get("PRAGMA user_version").pipe(Effect.flatMap(decodeUserVersion));
-    if (current > migrations.length) {
-      return yield* tooNew(current);
-    }
-    for (const [index, sql] of migrations.entries()) {
-      if (index + 1 > current) {
-        yield* apply(db, sql, index + 1);
-      }
-    }
-  });
-
-const OWNER_ONLY = 0o600;
-
-function unavailable({ message }: { readonly message: string }): StorageUnavailable {
-  return StorageUnavailable.make({ message });
-}
-
-function createOwnerOnly(path: string): Effect.Effect<void, StorageUnavailable, FileSystem.FileSystem> {
-  return Effect.gen(function* createDatabaseFile() {
-    const fs = yield* FileSystem.FileSystem;
-    yield* Effect.scoped(fs.open(path, { flag: "a", mode: OWNER_ONLY }));
-  }).pipe(Effect.mapError(unavailable));
-}
-
-export function openMigrated(
-  path: string,
-): Effect.Effect<SqliteDatabase, StorageUnavailable, FileSystem.FileSystem | Scope.Scope> {
-  return Effect.andThen(createOwnerOnly(path), Effect.tap(openSqlite(path), migrate));
-}
+export { migrations };

@@ -4,14 +4,16 @@ import type {
   IdentityCalls,
   IdentityParts,
   IdentityPartsClient,
-  IdentityPartsOptions,
+  LoginLink,
   SessionState,
+  SetupLink,
+  WebLogin,
 } from "./identity-parts.ts";
 import type { CalledPart, CalledTriggers } from "./triggers-slice.ts";
 import type { FollowedLive, Linked } from "./live-following.ts";
 import type { IdentityName, Refusal } from "../../sdk/index.ts";
 import type { InboxCalls, InboxCallsClient, InboxHeld, InboxParts } from "./inbox-part.ts";
-import type { OwnClient, OwnShowing, OwnState } from "./own-showing.ts";
+import type { OwnClient, OwnOptions, OwnShowing, OwnState } from "./own-showing.ts";
 import type { PresenceClient, Presences } from "./presence-slice.ts";
 import type { ReactionParts, Reactions, ReactionsClient, Toggle, ToggleClient } from "./reaction-parts.ts";
 import { followerOf, linkedTo } from "./live-following.ts";
@@ -37,7 +39,7 @@ interface BoardState extends OwnState, InboxHeld {
 
 type Shown =
   | "channels"
-  | "commands"
+  | "webhookCommands"
   | "identities"
   | "inbox"
   | "presence"
@@ -57,15 +59,16 @@ interface BoardStore extends OwnShowing, Linked {
   readonly subscribeShowingSessions: (agent: IdentityName) => Subscribe;
   readonly identityCalls: IdentityCalls;
   readonly inboxCalls: InboxCalls;
-  readonly logIn: (token: string) => void;
   readonly session: Session;
 }
 
 interface Session {
   readonly subscribe: Subscribe;
   readonly snapshot: () => SessionState;
-  readonly logIn: (token: string) => void;
   readonly logOut: () => void;
+  readonly webLogin: WebLogin;
+  readonly loginLink: LoginLink;
+  readonly setupLink: SetupLink;
 }
 
 type BoardStoreClient = OwnClient &
@@ -80,7 +83,7 @@ interface BoardStoreOptions {
   readonly url: string;
   readonly live: FollowedLive;
   readonly pageSize?: number;
-  readonly clock?: IdentityPartsOptions["clock"];
+  readonly storage?: NonNullable<OwnOptions["storage"]>;
 }
 
 const PAGE_SIZE = 50;
@@ -149,13 +152,35 @@ interface Parts extends IdentityParts, ReactionParts, InboxParts {
   readonly own: ReturnType<typeof createOwn>;
 }
 
+function ackingAfter(client: OwnClient, inboxRead: () => Promise<void>): OwnClient {
+  return {
+    ...client,
+    ack: async (id) => {
+      await inboxRead();
+      const acked = await client.ack(id);
+      return acked;
+    },
+  };
+}
+
 function partsOf(changed: () => void, options: BoardStoreOptions): Parts {
-  const { client, pageSize = PAGE_SIZE, url } = options;
-  const own = createOwn({ changed, client, pageSize });
+  const { client, pageSize = PAGE_SIZE, storage = null, url } = options;
+  const inboxRead = Promise.withResolvers<() => Promise<void>>();
+  const own = createOwn({
+    changed,
+    client: ackingAfter(client, async () => {
+      const settled = await inboxRead.promise;
+      await settled();
+    }),
+    pageSize,
+    storage,
+  });
+  const inbox = inboxPartsOf({ changed, client, keepItems: own.parts.messages.keepItems, pageSize });
+  inboxRead.resolve(inbox.inbox.settled);
   return {
     ...reactionPartsOf({ changed, client }),
-    ...identityPartsOf({ changed, client, clock: options.clock, url }),
-    ...inboxPartsOf({ changed, client, keepItems: own.parts.messages.keepItems, pageSize }),
+    ...identityPartsOf({ changed, client, url }),
+    ...inbox,
     own,
     presence: createPart({ changed, client, slice: presenceSlice }),
     triggers: createCalledTriggers(changed),
@@ -171,8 +196,15 @@ function followOf(parts: Parts, live: FollowedLive): () => void {
   });
 }
 
-function sessionCalls({ logIn, logOut }: Pick<Session, "logIn" | "logOut">): Pick<Session, "logIn" | "logOut"> {
-  return { logIn, logOut };
+type SessionCalls = Pick<Session, "logOut" | "loginLink" | "setupLink" | "webLogin">;
+
+function sessionCalls(parts: Pick<Parts, "loginLink" | "session" | "setupLink" | "webLogin">): SessionCalls {
+  return {
+    logOut: parts.session.logOut,
+    loginLink: parts.loginLink,
+    setupLink: parts.setupLink,
+    webLogin: parts.webLogin,
+  };
 }
 
 function createBoardStore(options: BoardStoreOptions): BoardStore {
@@ -213,8 +245,7 @@ function createBoardStore(options: BoardStoreOptions): BoardStore {
     ...linkedTo(options.live),
     identityCalls,
     inboxCalls: parts.inboxCalls,
-    logIn: session.logIn,
-    session: { ...sessionCalls(session), snapshot: () => snapshotOf().session, subscribe: subscribers.session },
+    session: { ...sessionCalls(parts), snapshot: () => snapshotOf().session, subscribe: subscribers.session },
     snapshot: snapshotOf,
     subscribe,
     subscribeShowing: (shown) => subscribers[shown],
@@ -225,4 +256,5 @@ function createBoardStore(options: BoardStoreOptions): BoardStore {
 
 export type { IdentityCalls } from "./identity-parts.ts";
 export { type BoardState, type BoardStore, type Session, createBoardStore };
+export type { LoginLinkState, SessionState, SetupLinkState, WebLoginState } from "./identity-parts.ts";
 export type { Presences } from "./presence-slice.ts";

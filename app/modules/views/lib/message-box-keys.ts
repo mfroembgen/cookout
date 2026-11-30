@@ -1,13 +1,18 @@
 import type { Act } from "../../keymap/index.ts";
+import { focusedOnChannelMessage } from "./message-keys.ts";
 
 const BOX = 'textarea[name="text"]';
 const MESSAGE = "article";
 const LAST = -1;
 const FIRST_CHARACTER = 0;
+const THREAD = 'aside[aria-label="Thread"]';
+const PANEL = "aside";
+const OPEN_LINK = 'nav[aria-label="Sidebar"] a[href][aria-current="page"]';
+const ATTACH = 'form button[aria-label="Attach files"]';
 
 interface MessageBoxKeys {
   readonly remember: (target: unknown, relatedTarget: unknown) => void;
-  readonly actions: Readonly<Record<"leaveTextBox" | "newestMessage", Act>>;
+  readonly actions: Readonly<Record<"attachFiles" | "leaveTextBox" | "newestMessage" | "toLeftColumn", Act>>;
 }
 
 function boxOf(target: unknown): HTMLTextAreaElement | null {
@@ -46,6 +51,36 @@ function focusedOn(element: unknown): boolean {
   return globalThis.document.activeElement === element;
 }
 
+function leftOf(box: unknown): boolean {
+  if (!(box instanceof Element)) {
+    return false;
+  }
+  if (box.closest(THREAD) !== null) {
+    return focusedOnChannelMessage();
+  }
+  if (box.closest(PANEL) !== null) {
+    return focusedOn(newestNear(box));
+  }
+  return focusedOn(globalThis.document.querySelector(OPEN_LINK));
+}
+
+function toLeftColumn({ target }: KeyboardEvent): boolean {
+  return leftOf(boxAtFirstCharacter(target));
+}
+
+function attachFiles({ target }: KeyboardEvent): boolean {
+  const box = boxOf(target);
+  if (box === null) {
+    return false;
+  }
+  for (const attach of globalThis.document.querySelectorAll<HTMLButtonElement>(ATTACH)) {
+    if (attach.form === box.form) {
+      attach.click();
+    }
+  }
+  return true;
+}
+
 function placeOf(element: unknown): unknown {
   if (!(element instanceof HTMLElement)) {
     return null;
@@ -57,6 +92,7 @@ function createMessageBoxKeys(): MessageBoxKeys {
   const before = new WeakMap<HTMLElement, HTMLElement>();
   return {
     actions: {
+      attachFiles,
       leaveTextBox: ({ target }) => {
         const box = boxOf(target);
         if (box === null) {
@@ -69,6 +105,7 @@ function createMessageBoxKeys(): MessageBoxKeys {
         return true;
       },
       newestMessage: ({ target }) => focusedOn(newestNear(boxAtFirstCharacter(target))),
+      toLeftColumn,
     },
     remember: (target, relatedTarget) => {
       const box = boxOf(target);

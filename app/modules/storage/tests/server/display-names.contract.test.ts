@@ -28,7 +28,7 @@ function named(unnamed: Identity, text: string): Identity {
 }
 
 it.effect.each(storageLayers)(
-  "storage contract ($adapter): a display name is set and kept when listed, found by name or token and rotated",
+  "storage contract ($adapter): a display name is set and kept when listed, found by name",
   ({ emptyLayer }) =>
     Effect.gen(function* displayNameKept() {
       const { storage } = yield* openStore(emptyLayer);
@@ -37,16 +37,9 @@ it.effect.each(storageLayers)(
       const ada = named(identity("ada", { kind: "human" }), "Ada Lovelace");
       const listed = yield* storage.listIdentities();
       const byName = yield* storage.findIdentityByName(nameOf("ada"));
-      const byToken = yield* storage.findIdentityByTokenHash(hashA);
-      const rotated = yield* storage.replaceToken(nameOf("ada"), hashB);
 
       expect(set).toStrictEqual({ identity: ada, status: "set" });
-      expect([listed, byName, byToken, rotated]).toStrictEqual([
-        [ada],
-        ada,
-        { identity: ada, status: "active" },
-        { identity: ada, status: "replaced" },
-      ]);
+      expect([listed, byName]).toStrictEqual([[ada], ada]);
     }),
 );
 

@@ -25,15 +25,8 @@ import type {
   ListCommandsResponse,
 } from "./lib/commands.ts";
 import type { AgentSessionCalls, AgentSessionResponse, JoinRequest, LeaveResponse } from "./lib/agent-sessions.ts";
+import type { CallGroups, CreateIdentityCall } from "./lib/identities.ts";
 import type { ChannelResponse, CreateChannelRequest, ListChannelsResponse } from "./lib/channels.ts";
-import type {
-  CreateIdentityRequest,
-  DeactivateIdentityResponse,
-  IdentityResponse,
-  IdentityWithTokenResponse,
-  ListIdentitiesQuery,
-  ListIdentitiesResponse,
-} from "../identities/index.ts";
 import type {
   CreateMessageRequest,
   ListMessagesQuery,
@@ -44,9 +37,14 @@ import type {
   ReactionsResponse,
   ThreadResponse,
 } from "./lib/messages.ts";
+import type {
+  DeactivateIdentityResponse,
+  IdentityResponse,
+  ListIdentitiesQuery,
+  ListIdentitiesResponse,
+} from "../identities/index.ts";
 import type { EventStream, WatchOptions } from "./lib/events.ts";
 import { eventCalls, eventOf } from "./lib/events.ts";
-import type { CallGroups } from "./lib/identities.ts";
 import type { HealthResponse } from "../http/index.ts";
 import { agentSessionCalls } from "./lib/agent-sessions.ts";
 import { channelCalls } from "./lib/channels.ts";
@@ -79,7 +77,7 @@ export type CookoutClientOptions = {
   /** The server's base URL, such as `https://cookout.example.com`. Default: `COOKOUT_URL`. */
   readonly url?: string;
   /**
-   * The bearer token: an Identity token, or the agent session token `join` answered, to act as the agent for that
+   * The bearer token: a session, an agent key, or the agent session token `join` answered, to act as the agent for that
    * session. Default: `COOKOUT_TOKEN`, else `COOKOUT_SESSION`; inside a harness, `COOKOUT_SESSION` first. Not
    * needed for the health check.
    */
@@ -100,19 +98,18 @@ export type CookoutClient = CallGroups &
     /** `GET /v1/whoami`: the identity behind this client's token. */
     readonly whoami: () => Promise<IdentityResponse>;
     /**
-     * `POST /v1/session`: logs a human identity in to the web UI. The server answers with the identity and sets an
-     * HttpOnly, SameSite=Strict session cookie, which a browser then sends instead of the token. An agent's token is
-     * refused with 403 `human_only` (`details.kind` names its kind); no token with 401 `token_missing`.
+     * `POST /v1/session`: sets an HttpOnly, SameSite=Strict cookie holding a new web session for this person's session.
+     * An agent is 403 `human_only`; no credential 401 `token_missing`; an old Identity token 401 `token_unknown` (#917).
      */
     readonly login: () => Promise<IdentityResponse>;
     /** `DELETE /v1/session`: clears the session cookie. */
     readonly logout: () => Promise<IdentityResponse>;
     /** `GET /v1/identities`: every identity, sorted by name; Deactivated ones only with `{ include: "deactivated" }`. */
     readonly listIdentities: (query?: ListIdentitiesQuery) => Promise<ListIdentitiesResponse>;
-    /** Any human creates agents it owns; see `CreateIdentityRequest`. The token is shown this once. A name in use is 409. */
-    readonly createIdentity: (request: CreateIdentityRequest) => Promise<IdentityWithTokenResponse>;
-    /** The agent's owner or an admin (else 403 `not_owner`). Issues a new token; the old one stops working at once. */
-    readonly rotateToken: (name: string) => Promise<IdentityWithTokenResponse>;
+    /** See `CreateIdentityRequest`. A person gets a one-time login link; an agent gets keys (ADR 0157). No token. */
+    readonly createIdentity: CreateIdentityCall;
+    /** Always refused (#917): a person 409 `log_out_everywhere_instead`, an agent 409 `agent_keys_instead`. */
+    readonly rotateToken: (name: string) => Promise<never>;
     /**
      * `POST /v1/identities/:name/deactivate`: an admin deactivates anyone, a human their own agents (403 `not_owner`
      * otherwise). Every token it holds fails at once; a human's agents stay active (`agents` is always empty). Its
@@ -121,10 +118,10 @@ export type CookoutClient = CallGroups &
     readonly deactivateIdentity: (name: string) => Promise<DeactivateIdentityResponse>;
     /**
      * `POST /v1/identities/:name/reactivate`: an admin reactivates anyone, a human their own agents, even while the
-     * agent's owner is Deactivated. Answers a fresh token, shown this once; old tokens stay dead. 409 `not_deactivated`
-     * if it isn't.
+     * agent's owner is Deactivated. No token is answered: a person logs in again, and an agent's owner makes it a
+     * key. Old tokens stay dead. 409 `not_deactivated` if it isn't.
      */
-    readonly reactivateIdentity: (name: string) => Promise<IdentityWithTokenResponse>;
+    readonly reactivateIdentity: (name: string) => Promise<IdentityResponse>;
     /** Admin only. Makes a human an admin and answers it; an admin stays one. An agent is 403 `human_only`. */
     readonly makeAdmin: (name: string) => Promise<IdentityResponse>;
     /** Admin only. Removes admin and answers the identity. The last admin keeps it (409 `last_admin`). */
@@ -235,7 +232,7 @@ export type CookoutClient = CallGroups &
      * `GET /v1/events`: opens one Server-Sent Events stream, resolving once the server has accepted it. Iterate it for
      * each new inbox item (`inbox-item`) the moment another identity posts it (the caller's own posts never arrive), and
      * each new read position (`read-position`) the moment any session of the caller acks, and each read position moved
-     * back (`read-position-moved-back`) the moment one marks a message unread, so several sessions stay in sync. With `allChannels`, it also sends every new message on every channel (`message`), each newly recorded read receipt (`read-receipt`), each change to a message's reactions (`reaction`), each thread closed or reopened (`thread`) and each change to anyone's presence (`presence`), as the web UI needs. Every stream of an agent's owner also sends each offline alert of the owner's as it is raised, back online or read (`offline-alert`), and every stream of the caller each Nudge for it as it is raised (`nudge`), the IDs of its Nudges as they are marked read (`nudge-read`), each Deactivation offer and deactivated quiet agent as it changes.
+     * back (`read-position-moved-back`) the moment one marks a message unread, so several sessions stay in sync. With `allChannels`, it also sends every new message on every channel (`message`), each newly recorded read receipt (`read-receipt`), each change to a message's reactions (`reaction`), each thread closed, reopened or retitled (`thread`) and each change to anyone's presence (`presence`), as the web UI needs. Every stream of an agent's owner also sends each offline alert of the owner's as it is raised, back online or read (`offline-alert`), and every stream of the caller each Nudge for it as it is raised (`nudge`), the IDs of its Nudges as they are marked read (`nudge-read`), each Deactivation offer and deactivated quiet agent as it changes.
      * Each event is checked against the protocol (`bad_response` otherwise); an event type this SDK doesn't know, from
      * a newer server, is skipped. `close` drops the connection, which the server counts as a drop ("connection lost" after the grace); `closeCleanly` first sends `DELETE /v1/events/:connection` with the `connected` event's connection ID, so the end is expected, as `cookout watch` exiting on purpose does.
      * Opened with an agent session token, the stream moves its expiry on while open, and once the token is revoked (`leave`, or another session's `join --force`) the
@@ -250,8 +247,8 @@ export type CookoutClient = CallGroups &
     readonly watch: (options?: WatchOptions) => Promise<EventStream>;
     /**
      * `POST /v1/commands` (admin only): registers a webhook command. Its handler identity is an agent with the
-     * command's name, made unless an agent of that name exists. The secret deliveries are signed with is in the answer
-     * this once. A name in use is 409 `command_exists`; a human's name is 409 `handler_not_agent`.
+     * command's name, made unless an agent of that name exists. The answer shows the delivery-signing secret this once.
+     * A name in use or a Command's is 409 `command_exists`; a human's, 409 `handler_not_agent`.
      */
     readonly addCommand: (request: AddCommandRequest) => Promise<CommandWithSecretResponse>;
     /** `GET /v1/commands`: every command, sorted by name, without its secret. */

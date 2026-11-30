@@ -7,12 +7,12 @@ import { locationOf } from "../../paths/index.ts";
 type Status = ReturnType<Session["snapshot"]>["status"];
 
 const TARGET = {
+  approve: "main button",
   channel: 'main form[aria-label="Post to the channel"] textarea',
   heading: "main h1",
   profile: 'aside[aria-label="Profile"] h2',
   thread: 'aside[aria-label="Thread"] textarea',
   threadAlone: 'aside[aria-label="Thread"] h2',
-  token: 'form[aria-label="Log in"] input[name="token"]',
 } as const;
 
 interface Landed {
@@ -55,13 +55,13 @@ interface Settling {
 
 function settled({ asked, landing, status, target, was }: Settling): void {
   if (status === "logged-out") {
-    landing.watch(TARGET.token);
+    landing.watch(TARGET.approve);
     return;
   }
   if (status !== "logged-in") {
     return;
   }
-  if (was === "logging-in") {
+  if (was === "logged-out") {
     landing.watch(target);
   } else if (asked) {
     landing.settle(target);

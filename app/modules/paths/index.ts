@@ -3,20 +3,22 @@
  * `Route` (`#/`, no hash, and `#/inbox` the inbox, `#/inbox/<channel>` the
  * same with that channel's row selected and `#/inbox/<channel>/<thread id>`
  * with that thread's, `#/inbox/<channel>/<thread id>/messages/<message id>` the same
- * with that message in view and highlighted, `#/login` (`#/login/<code>` the same with a refused sign-in's code,
- * such as `oidc_email_not_allowed`, to show, and `#/login/<code>/approve/<user code>` or
- * `#/login/<code>/approve-join/<user code>` the same for a sign-in started from that approval page, which signing in
- * again comes back to),
+ * with that message in view and highlighted, `#/login`,
  * `#/people` the people and agents, `#/people/<name>` the same with that
- * identity's profile open, `#/settings` the settings page and
- * `#/settings/<section>` the same with the focus on that section (`profile`,
- * `theme`, `agents` or `session`), `#/channels/<name>`,
+ * identity's profile open (either ending in `?page=<n>` for the directory's page `n`), `#/settings` the settings page and
+ * `#/settings/<section>` the same with the focus on that section (`account`,
+ * `appearance` or `session`; the old `profile` and `agents` are `account`, and
+ * `theme` and `display` are `appearance`, whose `hrefOf` is the new section's
+ * link, so the page can replace an old link with it), `#/channels/<name>`,
  * `#/channels/<name>/threads/<id>`, `#/channels/<name>/threads/<id>/messages/<message id>`
  * the same thread scrolled to that message and highlighted (the thread's own ID for its
- * top-level message), `#/approve/<user code>` the approval
- * page for a login request and `#/approve-join/<user code>` for an agent join request); a channel name
+ * top-level message), `#/channels/<name>/schedules` the channel's Scheduled messages page and
+ * `#/channels/<name>/schedules/<scheduled message id>` the same with that schedule highlighted, and `#/approve` the approval page for a login request or an agent join
+ * request, as are `#/approve/<anything>` and `#/approve-join/<anything>`, which carry no code to it, and
+ * `#/login-link/<secret>` the page a login link opens, carrying its secret, and `#/setup-link/<secret>` the page the
+ * setup link opens, where the first admin names themselves); a channel name
  * that isn't a `ChannelName`, an identity name that isn't an `IdentityName`,
- * a thread ID that isn't a message ID, or a section the settings page doesn't
+ * a thread ID that isn't a message ID, a schedule ID that isn't a `ScheduledMessageId`, or a section the settings page doesn't
  * have is `missing`; `#/threads` and `#/threads/all`, where the removed Open
  * threads page was, and any hash no page has open the inbox, the homepage.
  * `hrefOf(route)` builds the hash a link to a route
@@ -32,34 +34,36 @@
  */
 import type { ChannelName, IdentityName } from "../sdk/index.ts";
 import { inboxHref, messageIdOf, selectionOf } from "./lib/thread-selection.ts";
-import { isSignInRefusalCode, signInReturnOf } from "../oidc/index.ts";
+import { isPeopleRoute, pageOf, pageQuery, pagedRouteOf, withPage } from "./lib/people-route.ts";
+import { schedulesHref, schedulesMatch } from "./lib/schedules-route.ts";
+import { settingsHref, settingsMatch } from "./lib/settings-route.ts";
 import { threadHref, threadMatch } from "./lib/thread-route.ts";
 import type { InboxSelection } from "./lib/thread-selection.ts";
-import type { SignInRefusalCode } from "../oidc/index.ts";
+import type { PeopleRoute } from "./lib/people-route.ts";
+import type { SchedulesRoute } from "./lib/schedules-route.ts";
+import type { SettingsRoute } from "./lib/settings-route.ts";
 import type { ThreadRoute } from "./lib/thread-route.ts";
 import { isChannelName } from "../channels/index.ts";
 import { isIdentityName } from "../identities/index.ts";
-import { isUserCode } from "../logins/index.ts";
-
-const settingsSections = ["profile", "theme", "agents", "session"] as const;
-
-type SettingsSection = (typeof settingsSections)[number];
 
 type Route =
-  | { readonly name: "login"; readonly signInRefusal: SignInRefusalCode | null; readonly returnTo: string }
-  | { readonly name: "settings"; readonly section: SettingsSection | null }
-  | { readonly name: "people" }
-  | { readonly name: "profile"; readonly identity: IdentityName }
+  | { readonly name: "login" }
+  | SettingsRoute
+  | PeopleRoute
   | { readonly name: "inbox"; readonly selected: InboxSelection | null }
   | { readonly name: "channel"; readonly channel: ChannelName }
   | ThreadRoute
-  | { readonly name: "approve"; readonly userCode: string }
-  | { readonly name: "approve-join"; readonly userCode: string }
+  | SchedulesRoute
+  | { readonly name: "approve" }
+  | { readonly name: "login-link"; readonly secret: string }
+  | { readonly name: "setup-link"; readonly secret: string }
   | { readonly name: "missing" };
+
+type LinkRoute = Extract<Route, { readonly name: "login-link" | "setup-link" }>;
 
 type LinkedRoute = Extract<
   Route,
-  { readonly name: "inbox" | "people" | "profile" | "settings" | "channel" | "thread" }
+  { readonly name: "inbox" | "people" | "profile" | "settings" | "channel" | "thread" | "schedules" }
 >;
 
 type Matcher = (hash: string) => Route | false;
@@ -68,9 +72,6 @@ const INBOX = /^(?:#\/?|#\/inbox)?$/u;
 const INBOX_THREAD = /^#\/inbox\/(?<channel>[^/]+)(?:\/(?<thread>[^/]+))?$/u;
 const INBOX_MESSAGE = /^#\/inbox\/(?<channel>[^/]+)\/(?<thread>[^/]+)\/messages\/(?<message>[^/]+)$/u;
 const LOGIN = /^#\/login$/u;
-const LOGIN_REFUSED = /^#\/login\/(?<code>[^/]+)(?<back>\/approve(?:-join)?\/[^/]+)?$/u;
-const SETTINGS = /^#\/settings$/u;
-const SECTION = /^#\/settings\/(?<section>[^/]+)$/u;
 const PEOPLE = /^#\/people$/u;
 const OLD_OPEN_THREADS = /^#\/threads(?:\/all)?$/u;
 const PROFILE = /^#\/people\/(?<identity>[^/]+(?:\/[^/]+)?)$/u;
@@ -78,8 +79,10 @@ const CHANNEL = /^#\/channels\/(?<channel>[^/]+)$/u;
 
 const PROFILE_QUERY = /\?profile=(?<profile>[^/?]*(?:\/[^/?]*)?)$/u;
 const WITH_PROFILE = /^.*\?profile=(?<profile>[^/?]*(?:\/[^/?]*)?)$/u;
-const APPROVE = /^#\/approve\/(?<code>[^/]+)$/u;
-const APPROVE_JOIN = /^#\/approve-join\/(?<code>[^/]+)$/u;
+const APPROVE = /^#\/approve(?:-join)?(?:\/[^/]*)?$/u;
+const LOGIN_LINK = /^#\/login-link\/(?<secret>[^/?]+)$/u;
+const SETUP_LINK = /^#\/setup-link\/(?<secret>[^/?]+)$/u;
+const UNLINKED: ReadonlySet<Route["name"]> = new Set(["approve", "login", "login-link", "missing", "setup-link"]);
 const MISSING: Route = { name: "missing" };
 
 function channelRoute(channel: string): Route {
@@ -94,30 +97,6 @@ function profileRoute(identity: string): Route {
     return MISSING;
   }
   return { identity, name: "profile" };
-}
-
-function sectionRoute(section: string): Route {
-  for (const each of settingsSections) {
-    if (each === section) {
-      return { name: "settings", section: each };
-    }
-  }
-  return MISSING;
-}
-
-function loginRefusedRoute(hash: string): Route {
-  const code = hash.replace(LOGIN_REFUSED, "$<code>");
-  if (!isSignInRefusalCode(code)) {
-    return MISSING;
-  }
-  return { name: "login", returnTo: signInReturnOf(hash.replace(LOGIN_REFUSED, "#$<back>")), signInRefusal: code };
-}
-
-function approveRoute(userCode: string, name: "approve" | "approve-join" = "approve"): Route {
-  if (!isUserCode(userCode)) {
-    return MISSING;
-  }
-  return { name, userCode };
 }
 
 function inboxRoute(channel: string, thread: string): Route {
@@ -149,25 +128,18 @@ const matchers: readonly Matcher[] = [
     INBOX_THREAD.test(hash) &&
     inboxRoute(hash.replace(INBOX_THREAD, "$<channel>"), hash.replace(INBOX_THREAD, "$<thread>")),
   (hash) => INBOX_MESSAGE.test(hash) && inboxMessageRoute(hash),
-  (hash) => LOGIN.test(hash) && { name: "login", returnTo: "", signInRefusal: null },
-  (hash) => LOGIN_REFUSED.test(hash) && loginRefusedRoute(hash),
-  (hash) => SETTINGS.test(hash) && { name: "settings", section: null },
-  (hash) => SECTION.test(hash) && sectionRoute(hash.replace(SECTION, "$<section>")),
+  (hash) => LOGIN.test(hash) && { name: "login" },
+  settingsMatch,
   (hash) => PEOPLE.test(hash) && { name: "people" },
   (hash) => OLD_OPEN_THREADS.test(hash) && { name: "inbox", selected: null },
   (hash) => PROFILE.test(hash) && profileRoute(hash.replace(PROFILE, "$<identity>")),
-  (hash) => APPROVE.test(hash) && approveRoute(hash.replace(APPROVE, "$<code>")),
-  (hash) => APPROVE_JOIN.test(hash) && approveRoute(hash.replace(APPROVE_JOIN, "$<code>"), "approve-join"),
+  (hash) => APPROVE.test(hash) && { name: "approve" },
+  (hash) => LOGIN_LINK.test(hash) && { name: "login-link", secret: hash.replace(LOGIN_LINK, "$<secret>") },
+  (hash) => SETUP_LINK.test(hash) && { name: "setup-link", secret: hash.replace(SETUP_LINK, "$<secret>") },
   (hash) => CHANNEL.test(hash) && channelRoute(hash.replace(CHANNEL, "$<channel>")),
   threadMatch,
+  schedulesMatch,
 ];
-
-function settingsHref(section: SettingsSection | null): string {
-  if (section === null) {
-    return "#/settings";
-  }
-  return `#/settings/${section}`;
-}
 
 function channelHref(route: Extract<Route, { readonly name: "channel" | "thread" }>): string {
   if (route.name === "channel") {
@@ -176,9 +148,12 @@ function channelHref(route: Extract<Route, { readonly name: "channel" | "thread"
   return threadHref(route);
 }
 
-function pageHref(route: Extract<Route, { readonly name: "settings" | "channel" | "thread" }>): string {
+function pageHref(route: Extract<Route, { readonly name: "settings" | "channel" | "thread" | "schedules" }>): string {
   if (route.name === "settings") {
     return settingsHref(route.section);
+  }
+  if (route.name === "schedules") {
+    return schedulesHref(route);
   }
   return channelHref(route);
 }
@@ -205,16 +180,14 @@ function besideProfile(route: Route, profile: IdentityName): Place {
   if (route.name === "thread") {
     return { profile, route: { channel: route.channel, name: "channel" } };
   }
-  if (route.name === "people" || route.name === "profile") {
-    return { profile: null, route: { identity: profile, name: "profile" } };
+  if (isPeopleRoute(route)) {
+    return { profile: null, route: withPage({ page: pageOf(route), route: { identity: profile, name: "profile" } }) };
   }
   return { profile, route };
 }
 
 function isLinked(route: Route): route is LinkedRoute {
-  return (
-    route.name !== "login" && route.name !== "approve" && route.name !== "approve-join" && route.name !== "missing"
-  );
+  return !UNLINKED.has(route.name);
 }
 
 function routeOf(hash: string): Route {
@@ -237,10 +210,10 @@ export function hrefOf(route: LinkedRoute): string {
     return inboxHref(route.selected);
   }
   if (route.name === "people") {
-    return "#/people";
+    return `#/people${pageQuery(route)}`;
   }
   if (route.name === "profile") {
-    return `#/people/${route.identity}`;
+    return `#/people/${route.identity}${pageQuery(route)}`;
   }
   return pageHref(route);
 }
@@ -251,7 +224,7 @@ export function hrefOf(route: LinkedRoute): string {
  * @returns The route, and the profile open beside it.
  */
 export function locationOf(hash: string): Place {
-  const route = routeOf(hash.replace(PROFILE_QUERY, ""));
+  const route = pagedRouteOf({ hash: hash.replace(PROFILE_QUERY, ""), routeOf });
   const profile = profileIn(hash);
   if (profile === null || route.name === "missing") {
     return { profile: null, route };
@@ -267,7 +240,10 @@ export function locationOf(hash: string): Place {
 export function profileHref(link: ProfileLink): string {
   const { identity } = link;
   const { route: shown } = besideProfile(link.route, identity);
-  if (!isLinked(shown) || shown.name === "profile") {
+  if (shown.name === "profile") {
+    return hrefOf(shown);
+  }
+  if (!isLinked(shown)) {
     return hrefOf({ identity, name: "profile" });
   }
   return `${hrefOf(shown)}?profile=${identity}`;
@@ -285,5 +261,19 @@ export function closedHref(route: Route): string {
   return hrefOf(route);
 }
 
-export type { LinkedRoute, Place, Route, SettingsSection };
+/**
+ * Whether `route` is one a one-time link opens, a login link's or the setup link's, shown whether or not anyone is
+ * logged in.
+ * @param route The route the hash opens.
+ * @returns Whether it is a login link's or the setup link's page.
+ */
+export function isLinkRoute(route: Route): route is LinkRoute {
+  return route.name === "login-link" || route.name === "setup-link";
+}
+
+export type { LinkedRoute, LinkRoute, Place, Route };
+export type { SettingsSection } from "./lib/settings-route.ts";
+export { pageOf } from "./lib/people-route.ts";
+export type { PeopleRoute } from "./lib/people-route.ts";
+export type { SchedulesRoute } from "./lib/schedules-route.ts";
 export type { InboxSelection, InboxThreadSelection, ThreadSelection } from "./lib/thread-selection.ts";

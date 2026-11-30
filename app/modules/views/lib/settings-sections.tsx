@@ -1,43 +1,52 @@
-import { AgentAndSessionSections } from "./agent-and-session-sections.tsx";
+import type { DisplayToggles, Layout } from "../../layout/index.ts";
+import { AppearanceSection } from "./appearance-section.tsx";
 import type { Composer } from "../../composer/index.ts";
-import { DisplayNames } from "./display-names.tsx";
 import type { IdentityName } from "../../sdk/index.ts";
-import type { Layout } from "../../layout/index.ts";
 import { PageSection } from "../../design-system/layout.tsx";
 import type { ReactNode } from "react";
+import type { SessionList } from "../../board/index.ts";
+import { SessionsSection } from "./sessions-section.tsx";
 import type { SettingsSection } from "../../paths/index.ts";
-import { ThemeChoice } from "./theme-choice.tsx";
+import { YouSection } from "./you-section.tsx";
 import { hrefOf } from "../../paths/index.ts";
 
-const TEXT = { profile: "Profile", theme: "Theme" } as const;
+const TEXT = { appearance: "Appearance", session: "Sessions", you: "Account" } as const;
 
 interface SettingsSectionsProps {
   readonly composer: Composer;
+  readonly displayToggles: DisplayToggles;
   readonly layout: Layout;
   readonly me: IdentityName;
   readonly section: SettingsSection | null;
   readonly onLogOut: () => void;
+  readonly sessionList: SessionList;
 }
 
 export function SettingsSections(props: SettingsSectionsProps): ReactNode {
-  const { composer, me, section } = props;
+  const { section } = props;
   return (
     <>
       <PageSection
-        focused={section === "profile"}
-        href={hrefOf({ name: "settings", section: "profile" })}
-        label={TEXT.profile}
+        focused={section === "account"}
+        href={hrefOf({ name: "settings", section: "account" })}
+        label={TEXT.you}
       >
-        <DisplayNames composer={composer} me={me} />
+        <YouSection composer={props.composer} me={props.me} />
       </PageSection>
       <PageSection
-        focused={section === "theme"}
-        href={hrefOf({ name: "settings", section: "theme" })}
-        label={TEXT.theme}
+        focused={section === "appearance"}
+        href={hrefOf({ name: "settings", section: "appearance" })}
+        label={TEXT.appearance}
       >
-        <ThemeChoice layout={props.layout} />
+        <AppearanceSection displayToggles={props.displayToggles} layout={props.layout} />
       </PageSection>
-      <AgentAndSessionSections identities={composer.identities} me={me} onLogOut={props.onLogOut} section={section} />
+      <PageSection
+        focused={section === "session"}
+        href={hrefOf({ name: "settings", section: "session" })}
+        label={TEXT.session}
+      >
+        <SessionsSection onLogOut={props.onLogOut} sessionList={props.sessionList} />
+      </PageSection>
     </>
   );
 }

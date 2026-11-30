@@ -1,8 +1,8 @@
+import { Array as Arr, Effect } from "effect";
 import { TestCookout, answer, refusal, testCookout } from "../../../testing/server.ts";
 import type { TestCookoutService, TestIdentity } from "../../../testing/server.ts";
 import { expect, it } from "@effect/vitest";
 import type { CookoutClient } from "../../index.ts";
-import { Effect } from "effect";
 
 const BAD_REQUEST = 400;
 const UNAUTHORIZED = 401;
@@ -16,7 +16,7 @@ const MISSING = { code: "identity_not_found", status: NOT_FOUND } as const;
 
 interface Seeded {
   readonly ada: CookoutClient;
-  readonly bot: TestIdentity;
+  readonly aide: TestIdentity;
   readonly grace: CookoutClient;
 }
 
@@ -24,54 +24,51 @@ function seeded(cookout: TestCookoutService): Effect.Effect<Seeded> {
   return Effect.gen(function* seedOwners() {
     const ada = yield* cookout.createIdentity("ada", HUMAN);
     const grace = yield* cookout.createIdentity("grace", HUMAN);
-    const bot = yield* cookout.createIdentity("release-bot", { owner: "ada" });
-    return { ada: ada.client, bot, grace: grace.client };
+    const aide = yield* cookout.createIdentity("release-bot", { owner: "ada" });
+    return { ada: ada.client, aide, grace: grace.client };
   });
 }
 
-function joinedAndUsed(cookout: TestCookoutService, bot: TestIdentity): Effect.Effect<CookoutClient> {
+function joinedAndUsed(cookout: TestCookoutService, aide: TestIdentity): Effect.Effect<CookoutClient> {
   return Effect.gen(function* joinAndUse() {
-    const issued = yield* answer(() => bot.client.join({ as: "release-bot", host: "build-box" }));
+    const issued = yield* answer(() => aide.client.join({ as: "release-bot", host: "build-box" }));
     const session = cookout.clientFor(issued.agentSessionToken);
     yield* answer(() => session.whoami());
     return session;
   });
 }
 
-it.effect("the owner of an agent rotates its token, and the old token stops working", () =>
-  Effect.gen(function* ownerRotates() {
+it.effect("the owner of an agent is refused a token rotation, and the agent key it makes instead works", () =>
+  Effect.gen(function* ownerMakesKey() {
     const cookout = yield* TestCookout;
-    const { ada, bot } = yield* seeded(cookout);
-    const rotated = yield* answer(() => ada.rotateToken("release-bot"));
-    const old = yield* refusal(() => bot.client.whoami());
-    const fresh = yield* answer(() => cookout.clientFor(rotated.token).whoami());
+    const { ada } = yield* seeded(cookout);
+    const refused = yield* refusal(() => ada.rotateToken("release-bot"));
+    const made = yield* answer(() => ada.createAgentKey("release-bot", { name: "ci" }));
+    const fresh = yield* answer(() => cookout.clientFor(made.token).whoami());
 
-    expect(rotated.identity).toMatchObject({ name: "release-bot", owner: "ada" });
-    expect(old).toMatchObject({ code: "token_revoked", status: UNAUTHORIZED });
-    expect(fresh.identity.name).toBe("release-bot");
+    expect({ code: refused.code, fresh: fresh.identity.name, message: refused.message }).toStrictEqual({
+      code: "agent_keys_instead",
+      fresh: "release-bot",
+      message:
+        "release-bot is an agent: it has agent keys, not a token to rotate. Make a new key with cookout agent-key create release-bot <key-name>, then revoke the old one.",
+    });
   }).pipe(Effect.provide(testCookout({ secrets: "live" }))),
 );
 
-it.effect("another human, or the agent itself, is refused with 403 on rotate, sessions, revoke and transfer", () =>
+it.effect("another human is refused with 403 on an agent's sessions, revoke and transfer", () =>
   Effect.gen(function* othersRefused() {
     const cookout = yield* TestCookout;
-    const { bot, grace } = yield* seeded(cookout);
+    const { grace } = yield* seeded(cookout);
     const refused = yield* Effect.all(
       [
-        refusal(() => grace.rotateToken("release-bot")),
         refusal(() => grace.listAgentSessions("release-bot")),
         refusal(() => grace.revokeAgentSession("release-bot")),
-        refusal(() => bot.client.rotateToken("release-bot")),
-        refusal(() => grace.rotateToken("nobody")),
         refusal(() => grace.transferAgent("release-bot", "grace")),
       ],
       ONE_AT_A_TIME,
     );
 
     expect(refused).toMatchObject([
-      { code: "not_owner", status: FORBIDDEN },
-      { code: "not_owner", status: FORBIDDEN },
-      { code: "not_owner", status: FORBIDDEN },
       { code: "not_owner", status: FORBIDDEN },
       { code: "not_owner", status: FORBIDDEN },
       { code: "admin_only", status: FORBIDDEN },
@@ -82,8 +79,8 @@ it.effect("another human, or the agent itself, is refused with 403 on rotate, se
 it.effect("the owner lists its agent's live session, never its token, and revoking it refuses the session", () =>
   Effect.gen(function* ownerRevokes() {
     const cookout = yield* TestCookout;
-    const { ada, bot } = yield* seeded(cookout);
-    const session = yield* joinedAndUsed(cookout, bot);
+    const { ada, aide } = yield* seeded(cookout);
+    const session = yield* joinedAndUsed(cookout, aide);
     const [listed, revoked] = yield* Effect.all(
       [answer(() => ada.listAgentSessions("release-bot")), answer(() => ada.revokeAgentSession("release-bot"))],
       ONE_AT_A_TIME,
@@ -103,34 +100,36 @@ it.effect("the owner lists its agent's live session, never its token, and revoki
   }).pipe(Effect.provide(testCookout({ secrets: "live" }))),
 );
 
-it.effect("an admin rotates, lists and revokes for any agent, and naming a missing identity is 404", () =>
-  Effect.gen(function* adminManages() {
-    const cookout = yield* TestCookout;
-    const { bot } = yield* seeded(cookout);
-    yield* answer(() => bot.client.join({ as: "release-bot" }));
-    const listed = yield* answer(() => cookout.client.listAgentSessions("release-bot"));
-    const [revoked, rotated] = yield* Effect.all(
-      [
-        answer(() => cookout.client.revokeAgentSession("release-bot")),
-        answer(() => cookout.client.rotateToken("release-bot")),
-      ],
-      ONE_AT_A_TIME,
-    );
-    const missing = yield* Effect.all(
-      [
-        refusal(() => cookout.client.rotateToken("nobody")),
-        refusal(() => cookout.client.listAgentSessions("nobody")),
-        refusal(() => cookout.client.revokeAgentSession("nobody")),
-        refusal(() => cookout.client.transferAgent("nobody", "ada")),
-      ],
-      ONE_AT_A_TIME,
-    );
+it.effect(
+  "an admin lists and revokes sessions and lists keys for any agent, and naming a missing identity is 404",
+  () =>
+    Effect.gen(function* adminManages() {
+      const cookout = yield* TestCookout;
+      const { aide } = yield* seeded(cookout);
+      yield* answer(() => aide.client.join({ as: "release-bot" }));
+      const listed = yield* answer(() => cookout.client.listAgentSessions("release-bot"));
+      const [revoked, keys] = yield* Effect.all(
+        [
+          answer(() => cookout.client.revokeAgentSession("release-bot")),
+          answer(() => cookout.client.listAgentKeys("release-bot")),
+        ],
+        ONE_AT_A_TIME,
+      );
+      const missing = yield* Effect.all(
+        [
+          refusal(() => cookout.client.rotateToken("nobody")),
+          refusal(() => cookout.client.listAgentSessions("nobody")),
+          refusal(() => cookout.client.revokeAgentSession("nobody")),
+          refusal(() => cookout.client.transferAgent("nobody", "ada")),
+        ],
+        ONE_AT_A_TIME,
+      );
 
-    expect(listed).toStrictEqual({ agentSessions: [{ expiresAt: WEEK_ON, issuedAt: BOOT }] });
-    expect(revoked).toStrictEqual({ revoked: true });
-    expect(rotated.identity.name).toBe("release-bot");
-    expect(missing).toMatchObject([MISSING, MISSING, MISSING, MISSING]);
-  }).pipe(Effect.provide(testCookout())),
+      expect(listed).toStrictEqual({ agentSessions: [{ expiresAt: WEEK_ON, issuedAt: BOOT }] });
+      expect(revoked).toStrictEqual({ revoked: true });
+      expect(Arr.map(keys.agentKeys, ({ name }) => name)).toStrictEqual(["test"]);
+      expect(missing).toMatchObject([MISSING, MISSING, MISSING, MISSING]);
+    }).pipe(Effect.provide(testCookout())),
 );
 
 it.effect("an admin transfers an agent to another human, who then owns it in place of the old owner", () =>
@@ -138,14 +137,15 @@ it.effect("an admin transfers an agent to another human, who then owns it in pla
     const cookout = yield* TestCookout;
     const { ada, grace } = yield* seeded(cookout);
     const moved = yield* answer(() => cookout.client.transferAgent("release-bot", "grace"));
-    const refused = yield* refusal(() => ada.rotateToken("release-bot"));
-    const rotated = yield* answer(() => grace.rotateToken("release-bot"));
+    const refused = yield* refusal(() => ada.createAgentKey("release-bot", { name: "ci" }));
+    const made = yield* answer(() => grace.createAgentKey("release-bot", { name: "ci" }));
+    const fresh = yield* answer(() => cookout.clientFor(made.token).whoami());
 
     expect(moved).toStrictEqual({
       identity: { admin: false, createdAt: BOOT, kind: "agent", name: "release-bot", owner: "grace" },
     });
     expect(refused).toMatchObject({ code: "not_owner", status: FORBIDDEN });
-    expect(rotated.identity).toMatchObject({ owner: "grace" });
+    expect(fresh.identity).toMatchObject({ owner: "grace" });
   }).pipe(Effect.provide(testCookout())),
 );
 

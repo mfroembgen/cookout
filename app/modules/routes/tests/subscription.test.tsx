@@ -59,23 +59,32 @@ it("the channel header's toggle subscribes the logged-in human to the channel an
   close();
 });
 
-it("a channel the human already subscribes to shows Subscribed, and another channel shows Subscribe", {
+async function bellOf(name: string, pressed: boolean): Promise<readonly (boolean | string)[]> {
+  const button = await inPane().findByRole("button", { name, pressed });
+  const struck = button.querySelector('svg path[d="m2 2 12 12"]') !== null;
+  return [button.textContent, button.title, struck];
+}
+
+it("a channel the human already subscribes to shows a plain bell tooltipped Subscribed, and another a struck-through one tooltipped Subscribe", {
   timeout: 5000,
 }, async () => {
   expect.hasAssertions();
 
-  await adminClient().createChannel({ name: "web-subscribed-already" });
-  await adminClient().createChannel({ name: "web-subscribed-not" });
+  await Promise.all([
+    adminClient().createChannel({ name: "web-subscribed-already" }),
+    adminClient().createChannel({ name: "web-subscribed-not" }),
+  ]);
   const reader = await newIdentity({ kind: "human", name: "web-subscribed-reader" });
   await reader.client.subscribe("web-subscribed-already");
   const close = openAt({ client: reader.client, hash: "#/channels/web-subscribed-already" });
-  await inPane().findByRole("button", { name: "Subscribed" });
+  const on = await bellOf("Subscribed", true);
   globalThis.location.hash = "#/channels/web-subscribed-not";
+  const off = await bellOf("Subscribe", false);
 
-  await expect(inPane().findByRole("button", { name: "Subscribe" })).resolves.toHaveProperty(
-    "textContent",
-    "Subscribe",
-  );
+  expect([on, off]).toStrictEqual([
+    ["", "Subscribed", false],
+    ["", "Subscribe", true],
+  ]);
 
   close();
 });

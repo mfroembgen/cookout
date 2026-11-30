@@ -7,6 +7,7 @@ import type {
   MessageId,
   NudgeId,
   OfflineAlertId,
+  PublicId,
   Refusal,
 } from "../../sdk/index.ts";
 import { oldestOf, queryOf } from "./inbox-read.ts";
@@ -30,11 +31,13 @@ type InboxCallsClient = InboxClient &
     | "ackAll"
     | "approveAgentJoin"
     | "closeThread"
+    | "denyAgentJoin"
     | "keepDeactivationOffer"
     | "markDeactivatedQuietAgentRead"
     | "markNudgeRead"
     | "markOfflineAlertRead"
     | "markUnread"
+    | "revokeSession"
   >;
 
 interface Calling {
@@ -51,12 +54,13 @@ interface NoticeCalls {
   readonly closeNudged: (thread: MessageId) => void;
   readonly keep: (id: DeactivationOfferId) => void;
   readonly markQuietAgentRead: (id: DeactivatedQuietAgentId) => void;
+  readonly revokeLoginSession: (session: PublicId) => void;
 }
 
 interface JoinCalls {
-  readonly hold: (id: DeactivatedQuietAgentId) => void;
-  readonly release: (id: DeactivatedQuietAgentId) => void;
   readonly approve: (userCode: string) => void;
+  readonly replace: (userCode: string) => void;
+  readonly dismiss: (userCode: string) => void;
 }
 
 type Queue = (step: () => Promise<void>) => void;
@@ -117,6 +121,11 @@ function noticeCalls(calling: Calling): NoticeCalls {
         apply({ deactivatedQuietAgent, type: "deactivated-quiet-agent" });
       });
     },
+    revokeLoginSession: (session) => {
+      after(async () => {
+        await client.revokeSession(session);
+      });
+    },
   };
 }
 
@@ -154,22 +163,31 @@ function earlierCalls({ apply, client, held, pageSize }: Calling): () => void {
 
 function joinCalls({ apply, client }: Calling): JoinCalls {
   const after = queued();
+  function answering(userCode: string, call: () => Promise<unknown>): void {
+    after(async () => {
+      try {
+        await call();
+        apply({ refusal: null, type: "agent-join-answered", userCode });
+      } catch (error: unknown) {
+        apply({ refusal: refusalOf(error), type: "agent-join-answered", userCode });
+      }
+    });
+  }
   return {
     approve: (userCode) => {
-      after(async () => {
-        try {
-          await client.approveAgentJoin(userCode);
-          apply({ refusal: null, type: "agent-join-answered", userCode });
-        } catch (error: unknown) {
-          apply({ refusal: refusalOf(error), type: "agent-join-answered", userCode });
-        }
+      answering(userCode, async () => {
+        await client.approveAgentJoin(userCode);
       });
     },
-    hold: (id) => {
-      apply({ held: true, id, type: "quiet-agent-held" });
+    dismiss: (userCode) => {
+      answering(userCode, async () => {
+        await client.denyAgentJoin(userCode);
+      });
     },
-    release: (id) => {
-      apply({ held: false, id, type: "quiet-agent-held" });
+    replace: (userCode) => {
+      answering(userCode, async () => {
+        await client.approveAgentJoin(userCode, { force: true });
+      });
     },
   };
 }

@@ -2,7 +2,6 @@ export type * from "./scheduled-messages.ts";
 export type {
   Author,
   JsonValue,
-  ListMessagesQuery,
   ListMessagesResponse,
   ListOpenThreadsResponse,
   Message,
@@ -21,7 +20,13 @@ export type {
   TopLevelMessage,
   TopLevelMessageResponse,
 } from "../../messages/index.ts";
-export type { ListOpenThreadsQuery, PostMessageRequest, SearchRequest } from "../../messages/client.ts";
+export type {
+  ListMessagesQuery,
+  ListOpenThreadsQuery,
+  PostMessageRequest,
+  SearchRequest,
+  ThreadSort,
+} from "../../messages/client.ts";
 export type { SearchResponse, SearchResult, SearchSort } from "../../search/index.ts";
 export type {
   Attachment,

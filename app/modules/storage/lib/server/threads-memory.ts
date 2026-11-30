@@ -1,9 +1,18 @@
 import { Array as Arr, Option, Predicate, pipe } from "effect";
+import type {
+  ChannelPageRequest,
+  MessagesSection,
+  NewMessage,
+  StoredPage,
+  ThreadStateChange,
+  Titling,
+} from "./messages.ts";
 import type { Closing, Message, MessageId, OpenThread, Reply, TopLevelMessage } from "../../../messages/index.ts";
-import type { MessagesSection, NewMessage, ThreadStateChange } from "./messages.ts";
 import type { OpenThreadsPageRequest, StoredOpenThreadsPage } from "./open-threads.ts";
+import { activityPage, beforeOf } from "./thread-sorts.ts";
 import { closingBy, counted, threadIdOf } from "./messages.ts";
 import { involves, lastActivityOf, pageOfOpenThreads } from "./open-threads.ts";
+import type { ChannelName } from "../../../channels/index.ts";
 import type { Effect } from "effect";
 import type { IdentityName } from "../../../identities/index.ts";
 import type { StorageUnavailable } from "./errors.ts";
@@ -51,7 +60,10 @@ interface ChangedBy {
   readonly close: NewMessage["close"];
 }
 
-type ThreadsSection = Pick<MessagesSection, "closeThread" | "reopenThread" | "listOpenThreads" | "searchMessages">;
+type ThreadsSection = Pick<
+  MessagesSection,
+  "closeThread" | "reopenThread" | "listOpenThreads" | "searchMessages" | "setThreadTitle" | "clearThreadTitle"
+>;
 
 function findMessage({ id, messages }: Finding): Option.Option<Message> {
   return Arr.findFirst(messages, (message) => message.id === id);
@@ -98,6 +110,21 @@ function reopening(parent: TopLevelMessage): Option.Option<TopLevelMessage> {
   return Option.map(
     Option.liftPredicate(parent, ({ closedAt }) => Predicate.isNotUndefined(closedAt)),
     reopened,
+  );
+}
+
+function titling(titled: Titling): ParentChange {
+  return (parent) =>
+    Option.map(
+      Option.liftPredicate(parent, ({ title }) => title !== titled.title),
+      (other) => ({ ...other, ...titled }),
+    );
+}
+
+function untitling(parent: TopLevelMessage): Option.Option<TopLevelMessage> {
+  return Option.map(
+    Option.liftPredicate(parent, ({ title }) => Predicate.isNotUndefined(title)),
+    ({ title: _title, titleSetAt: _titleSetAt, titleSetBy: _titleSetBy, ...untitled }) => untitled,
   );
 }
 
@@ -189,17 +216,45 @@ function openThreadsIn(
   return pageOfOpenThreads({ page, threads: Arr.map(shown, openThreadOf(data)) });
 }
 
-function memoryThreads({ change, read }: ThreadsOn): ThreadsSection {
-  return {
-    ...memorySearch((work) => read((data) => work(data.messages))),
-    closeThread: (id, closed) =>
-      change((data) => {
-        const [result, next] = changeThread(data, id, closing(closed));
-        return [Option.getOrUndefined(result), next];
-      }),
-    listOpenThreads: (identity, page) => read((data) => openThreadsIn(data, identity, page)),
-    reopenThread: (id, at) => change((data) => reopenAt(data, { at, id })),
+function changedThread(
+  id: MessageId,
+  change: ParentChange,
+): (data: MemoryThreads) => Changed<ThreadStateChange | undefined> {
+  return (data) => {
+    const [result, next] = changeThread(data, id, change);
+    return [Option.getOrUndefined(result), next];
   };
 }
 
-export { type MemoryThreads, current, findMessage, memoryThreads, repliesTo, threadChangedBy };
+function memoryThreads({ change, read }: ThreadsOn): ThreadsSection {
+  return {
+    ...memorySearch((work) => read((data) => work(data.messages))),
+    clearThreadTitle: (id) => change(changedThread(id, untitling)),
+    closeThread: (id, closed) => change(changedThread(id, closing(closed))),
+    listOpenThreads: (identity, page) => read((data) => openThreadsIn(data, identity, page)),
+    reopenThread: (id, at) => change((data) => reopenAt(data, { at, id })),
+    setThreadTitle: (id, titled) => change(changedThread(id, titling(titled))),
+  };
+}
+
+interface ChannelPaging {
+  readonly channel: ChannelName;
+  readonly messages: readonly Message[];
+  readonly page: ChannelPageRequest;
+}
+
+function channelPageIn({ channel, messages, page }: ChannelPaging): StoredPage {
+  const threads = Arr.filter(
+    messages,
+    (message): message is TopLevelMessage => message.kind === "top-level" && message.channel === channel,
+  );
+  if (page.sort === "active" || page.sort === "least-active") {
+    return activityPage({ page, threads: Arr.map(threads, (parent) => current({ messages, parent })) });
+  }
+  const before = beforeOf(page);
+  const older = Arr.filter(threads, (message) => message.id < before);
+  const shown = Arr.takeRight(older, page.limit);
+  return { hasMore: older.length > shown.length, messages: Arr.map(shown, (parent) => current({ messages, parent })) };
+}
+
+export { type MemoryThreads, channelPageIn, current, findMessage, memoryThreads, repliesTo, threadChangedBy };

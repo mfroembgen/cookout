@@ -21,11 +21,17 @@
  * agent of the run that has run `cookout join` in a state folder of its own,
  * optionally through a relay, and posts with `post`. `watchLine` and
  * `watchOutput` are the `cookout watch` stdout format.
+ * `interruptedDev` is the one case that runs no cookout under test: it starts the repository's dev program
+ * (`app/dev.ts start`, behind `pnpm dev`, ADR 0079) as its own process, waits for its startup line, sends
+ * it SIGINT as Ctrl-C does, and gives the database path that line named and the exit code. It runs here,
+ * not in the root Vitest projects, because a fresh process that loads the whole app takes about 1 s to
+ * boot on an idle machine and over 5 s on a busy unit test shard (#831).
  * `browserFixtures` is a `cookout` fixture for Playwright's `test.extend`: one
- * run for each browser test, closed when it ends, and its page logged in by
- * token on request. `exampleWebhookCommand` is the Webhook command the example handler
- * (`packages/handler-example`) holds the secret of. A handler learns its
- * Webhook command's secret only when the Webhook command is added or its secret rotated, so the suite can't add a
+ * run for each browser test, closed when it ends, and its page logged in as one of the run's people on request,
+ * through a login link the admin makes for them. A person the run creates acts through the SDK and the bin with the
+ * session its own login link gave (no person holds an Identity token), an agent with its agent key.
+ * `exampleWebhookCommand` is the Webhook command the example handler (`packages/handler-example`) holds the secret
+ * of. A handler learns its Webhook command's secret only when the Webhook command is added or its secret rotated, so the suite can't add a
  * fresh Webhook command per run and still have the handler sign its calls:
  * `pnpm e2e:docker` adds it on the local container before it starts the
  * handler there, and `scripts/handler-provision.sh` on the deployed one. Its
@@ -55,7 +61,9 @@ export { exampleWebhookCommand, requireExampleWebhookCommand } from "./lib/serve
 export { type BrowserFixtures, type BrowserRun, browserFixtures } from "./lib/server/browser-run.ts";
 export { type Answered, type Relay, openRelay } from "./lib/server/relay.ts";
 export { shownMessage } from "./lib/server/shown-message.ts";
+export { type InterruptedDev, interruptedDev } from "./lib/server/interrupted-dev.ts";
 export {
+  type CreatedIdentity,
   type JoinAgent,
   type RunCookout,
   type Session,

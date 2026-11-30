@@ -19,6 +19,7 @@ const IDLE_SECONDS = 60;
 const NONE = 0;
 const T0 = isoTime("2026-01-01T00:00:00.000Z");
 const T30 = isoTime("2026-01-01T00:00:30.000Z");
+const owner = identityFixture("matt", { admin: true, kind: "human" });
 const agent = identityFixture("agent", { kind: "agent" });
 const TOKEN_TABLES = /\b(?:tokens|agent_session_tokens)\b/v;
 const FILTERS_ON_REVOKED = /WHERE[^;]*revoked/v;
@@ -35,10 +36,9 @@ function session(hash: TokenHash): Session {
 
 function revokeAndLookUpTokens(storage: Storage["Service"]): Effect.Effect<void, StorageUnavailable> {
   return Effect.gen(function* everything() {
+    yield* storage.createIdentity(owner, hashOf("o"));
     yield* storage.createIdentity(agent, hashOf("a"));
-    yield* storage.replaceToken(agent.name, hashOf("b"));
-    yield* storage.setOnlyToken(agent, hashOf("c"));
-    yield* storage.findIdentityByTokenHash(hashOf("c"));
+    yield* storage.findIdentityByTokenHash(hashOf("a"));
     yield* storage.issueAgentSession({ force: false, session: session(hashOf("1")) });
     yield* storage.findLiveAgentSession({ identity: agent.name, now: T30 });
     yield* storage.issueAgentSession({ force: true, session: session(hashOf("2")) });

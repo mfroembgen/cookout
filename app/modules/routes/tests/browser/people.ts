@@ -1,5 +1,7 @@
-import type { CookoutClient, CreateIdentityRequest, IdentityWithTokenResponse } from "../../../sdk/index.ts";
+import type { CookoutClient, CreateIdentityRequest } from "../../../sdk/index.ts";
 import { createTestAgent, testClient } from "../../../testing/index.ts";
+import { readCookoutConnection } from "../../../config/index.ts";
+import { sessionFromLoginLink } from "../../../../../scripts/lib/login-link-session.ts";
 
 export interface Person {
   readonly client: CookoutClient;
@@ -13,19 +15,25 @@ export function adminClient(): CookoutClient {
 export interface Creating {
   readonly by: CookoutClient;
   readonly request: CreateIdentityRequest;
+  readonly url?: string;
 }
 
-export async function createdBy({ by, request }: Creating): Promise<IdentityWithTokenResponse> {
+export async function credentialOf({
+  by,
+  request,
+  url = readCookoutConnection().url ?? "",
+}: Creating): Promise<string> {
   if (request.kind === "human") {
-    const human = await by.createIdentity(request);
-    return human;
+    const { loginLink } = await by.createIdentity({ ...request, kind: "human" });
+    const session = await sessionFromLoginLink({ link: loginLink.link, url });
+    return session;
   }
   const { kind: _kind, ...agent } = request;
-  const created = await createTestAgent({ by, ...agent });
-  return created;
+  const { token } = await createTestAgent({ by, ...agent });
+  return token;
 }
 
 export async function newIdentity(request: CreateIdentityRequest): Promise<Person> {
-  const { token } = await createdBy({ by: adminClient(), request });
+  const token = await credentialOf({ by: adminClient(), request });
   return { client: testClient({ token }), token };
 }

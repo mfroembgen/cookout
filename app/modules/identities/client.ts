@@ -2,6 +2,7 @@
  * The calls a client makes on one identity by its name: reading it, and setting or clearing an agent's description
  * (#189). The SDK's `CookoutClient` has them.
  */
+
 declare const brand: unique symbol;
 
 /**
@@ -31,6 +32,14 @@ export type Described<Fields> = Fields & {
   readonly description?: Description;
 };
 
+/**
+ * An agent identity's fields with its Feeder flag: present, and true, on an agent that only posts, which its owner
+ * declares. A typed `@name` of it is no Mention, and it can't watch, read its inbox or join (ADR 0160).
+ */
+export type Fed<Fields> = Fields & {
+  readonly feeder?: true;
+};
+
 /** The body of `PATCH /v1/identities/:name`. */
 export interface UpdateIdentityRequest {
   /** What the agent handles, trimmed, then 1–500 characters (400 `invalid_request` otherwise), or `null` to clear it. */
@@ -47,6 +56,18 @@ export interface DescriptionCalls<Answer> {
    * otherwise); a human has no description (403 `identity_kind`).
    */
   readonly setDescription: (name: string, description: string | null) => Promise<Answer>;
+}
+
+/** Making an agent a Feeder and an agent again (ADR 0160). `Answer` is the `IdentityResponse` both answer with. */
+export interface FeederCalls<Answer> {
+  /**
+   * `PUT /v1/identities/:name/feeder`: the agent's owner or an admin makes it a Feeder, which only posts. A typed
+   * `@name` of it is no Mention, and it can't watch, read its inbox or join (403 `identity_kind`). A human is 403
+   * `identity_kind`; anyone else 403 `not_owner`.
+   */
+  readonly makeFeeder: (name: string) => Promise<Answer>;
+  /** `DELETE /v1/identities/:name/feeder`: the owner or an admin makes a Feeder an agent that reads its mentions again. */
+  readonly removeFeeder: (name: string) => Promise<Answer>;
 }
 
 /** The body of `POST /v1/identities` as an agent sends it to create an agent for its own owner: it names no kind. */
@@ -66,9 +87,25 @@ export interface AgentCreationCalls<Answer> {
   /**
    * `POST /v1/identities` as an agent: creates an agent owned by this agent's owner and brought in by this agent. It
    * answers with no token: the new agent gets an agent session token only from an approved join, which shows in this
-   * agent's inbox. A human creates agents with `createIdentity`, which answers with the token.
+   * agent's inbox. A human creates agents with `createIdentity`, then makes it agent keys.
    */
   readonly createAgentForOwner: (request: CreateAgentForOwnerRequest) => Promise<Answer>;
+}
+
+/** The body of `POST /v1/identities/:name/agent-keys`: its name, and how long until it expires (`30d`), or never. */
+export interface CreateAgentKeyRequest {
+  readonly name: string;
+  readonly expiresIn?: string;
+}
+
+/** The SDK's calls for an agent's keys (ADR 0157), with the answers and the key's public `Id` they carry. */
+export interface AgentKeyCalls<Made, Listed, Revoked, Id> {
+  /** `POST /v1/identities/:name/agent-keys` (the owner): makes a key, its secret shown this once. */
+  readonly createAgentKey: (agent: string, key: CreateAgentKeyRequest) => Promise<Made>;
+  /** `GET /v1/identities/:name/agent-keys` (the owner or an admin): the agent's live keys, oldest first. */
+  readonly listAgentKeys: (agent: string) => Promise<Listed>;
+  /** `DELETE /v1/identities/:name/agent-keys/:id` (the owner or an admin): revokes the key and what it made. */
+  readonly revokeAgentKey: (agent: string, id: Id) => Promise<Revoked>;
 }
 
 export { deactivationWarning, deletionWarning, handledCommands } from "./lib/handler.ts";

@@ -1,15 +1,16 @@
-import { CardBody, ListArea, NavList } from "../../design-system/layout.tsx";
+import { CardBody, ListArea } from "../../design-system/layout.tsx";
 import type { Identity, IdentityName } from "../../sdk/index.ts";
 import { Muted, Skeleton } from "../../design-system/content.tsx";
 import type { Keymap } from "../../keymap/index.ts";
-import { PersonRow } from "./person-row.tsx";
+import { PeopleList } from "./people-list.tsx";
 import type { ReactNode } from "react";
+import type { Route } from "../../paths/index.ts";
 import { useMemo } from "react";
 import { usePeopleKeys } from "./use-people-keys.ts";
 
 const NONE = 0;
 
-const TEXT = { area: "People & agents", list: "Identities", none: "Nobody matches." } as const;
+const TEXT = { area: "People & agents", none: "Nobody matches." } as const;
 
 interface PeopleRowsProps {
   readonly keymap: Keymap;
@@ -17,6 +18,7 @@ interface PeopleRowsProps {
   readonly shown: readonly Identity[];
   readonly me: IdentityName;
   readonly open: IdentityName | null;
+  readonly route: Route;
 }
 
 export function PeopleRows(props: PeopleRowsProps): ReactNode {
@@ -38,17 +40,7 @@ export function PeopleRows(props: PeopleRowsProps): ReactNode {
           <Muted>{TEXT.none}</Muted>
         </CardBody>
       )}
-      <NavList label={TEXT.list}>
-        {shown.map((identity) => (
-          <PersonRow
-            identity={identity}
-            key={identity.name}
-            me={me}
-            open={open}
-            tabbable={identity.name === tabbable}
-          />
-        ))}
-      </NavList>
+      <PeopleList me={me} open={open} route={props.route} shown={shown} tabbable={tabbable} />
     </ListArea>
   );
 }

@@ -24,6 +24,7 @@ const SIXTY = 60;
 const NINETY = 90;
 const SETTLE = "30 millis";
 const JUST_UNDER_THIRTY_DAYS = "2591999999 millis";
+const JUST_UNDER_TEN_DAYS = "863999999 millis";
 const TEXT = "@bob has had no activity for 30 days. Deactivate them?";
 
 const settled: Effect.Effect<void> = TestClock.withLive(Effect.sleep(SETTLE));
@@ -83,8 +84,8 @@ function stayOnline(who: TestIdentity): Effect.Effect<EventStream, never, Scope.
 
 const adminsAndBob = Effect.gen(function* openBoard() {
   const cookout = yield* TestCookout;
-  const ada = yield* cookout.createIdentity("ada", ADMIN);
-  const bob = yield* cookout.createIdentity("bob", HUMAN);
+  const ada = yield* cookout.createIdentity("ada", { ...ADMIN });
+  const bob = yield* cookout.createIdentity("bob", { ...HUMAN });
   yield* answer(() => ada.client.createChannel({ name: "grill" }));
   return { ada, bob, cookout };
 });
@@ -138,10 +139,10 @@ it.effect(
     Effect.gen(function* agentsHoldOff() {
       const { act, cookout, watcher } = yield* fourOwners;
       yield* Effect.andThen(quietFor("20 days"), act);
-      yield* quietFor("9 days");
-      const pastThirty = Effect.andThen(quietFor("2 days"), offersOnceThere(cookout.client, ONE));
-      const whileOnline = yield* Effect.scoped(Effect.andThen(stayOnline(watcher), pastThirty));
-      const atFifty = yield* Effect.andThen(quietFor("19 days"), offersOnceThere(cookout.client, THREE));
+      yield* quietFor(JUST_UNDER_TEN_DAYS);
+      const atThirty = Effect.andThen(quietFor("1 millis"), offersOnceThere(cookout.client, ONE));
+      const whileOnline = yield* Effect.scoped(Effect.andThen(stayOnline(watcher), atThirty));
+      const atFifty = yield* Effect.andThen(quietFor("20 days"), offersOnceThere(cookout.client, THREE));
 
       expect([namesIn(whileOnline), namesIn(atFifty)]).toStrictEqual([["eve"], ["eve", "bob", "cy"]]);
     }).pipe(Effect.provide(testCookout())),
@@ -149,7 +150,7 @@ it.effect(
 
 it.effect("the offer about a quiet person comes again every 30 days, and they are never deactivated", () =>
   Effect.gen(function* everyThirtyDays() {
-    const { ada, bob } = yield* adminsAndBob;
+    const { ada, cookout } = yield* adminsAndBob;
     function cycle(quietDays: number): Effect.Effect<readonly Summary[]> {
       const raised = Effect.repeat(Effect.map(personOffers(ada.client), offersOnBob), {
         until: (offers) => Arr.some(offers, (offer) => offer.quietDays === quietDays),
@@ -157,10 +158,8 @@ it.effect("the offer about a quiet person comes again every 30 days, and they ar
       return Effect.andThen(quietFor("30 days"), raised);
     }
     const cycles = yield* Effect.forEach([THIRTY, SIXTY, NINETY], cycle, { concurrency: 1 });
-    const afterNinety = yield* Effect.andThen(
-      quietFor("30 days"),
-      answer(() => bob.client.whoami()),
-    );
+    const bob = yield* Effect.andThen(quietFor("30 days"), cookout.logsIn("bob"));
+    const afterNinety = yield* answer(() => bob.whoami());
 
     expect(cycles).toStrictEqual([
       [{ cleared: false, person: "bob", quietDays: 30 }],
@@ -188,7 +187,7 @@ it.effect("one admin's Keep clears the offer about a person for every admin", ()
 it.effect("no offer is raised about the last active admin; once a second admin exists, one is", () =>
   Effect.gen(function* lastAdmin() {
     const cookout = yield* TestCookout;
-    const ada = yield* cookout.createIdentity("ada", HUMAN);
+    const ada = yield* cookout.createIdentity("ada", { ...HUMAN });
     const alone = yield* Effect.andThen(quietFor("40 days"), offersOnceThere(cookout.client, ONE));
     yield* answer(() => cookout.client.makeAdmin("ada"));
     const adas = yield* Effect.andThen(settled, offersOnceThere(ada.client, ONE));

@@ -1,13 +1,14 @@
 import type { CookoutClient, CookoutEvent, Identity, IdentityName } from "../../sdk/index.ts";
-import { createBoardStore, signInWith } from "../index.ts";
 import { expect, it, onTestFinished, vi } from "vitest";
 import type { BoardStore } from "../index.ts";
 import type { HandLive } from "../../testing/web.ts";
 import type { LiveAdapter } from "../../live/index.ts";
+import { createBoardStore } from "../index.ts";
 import { createCookoutClient } from "../../sdk/index.ts";
 import { createLive } from "../../live/index.ts";
-import { createTestAgent } from "../../testing/index.ts";
 import { handLive } from "../../testing/web.ts";
+import { loginLinkWebPath } from "../../logins/index.ts";
+import { sessionFromLoginLink } from "../../../../scripts/lib/login-link-session.ts";
 import { webTestCookout } from "../../../../scripts/web-test-server.ts";
 
 const UNREACHABLE_URL = "http://127.0.0.1:1";
@@ -24,7 +25,7 @@ interface Human {
 }
 
 function adminClient(): CookoutClient {
-  return createCookoutClient({ env: {}, token: webTestCookout().adminToken, url: webTestCookout().url });
+  return createCookoutClient({ env: {}, token: webTestCookout().adminSession, url: webTestCookout().url });
 }
 
 function clientWith(token: string): CookoutClient {
@@ -32,7 +33,8 @@ function clientWith(token: string): CookoutClient {
 }
 
 async function human(name: string): Promise<Human> {
-  const { identity, token } = await adminClient().createIdentity({ kind: "human", name });
+  const { identity, loginLink } = await adminClient().createIdentity({ kind: "human", name });
+  const token = await sessionFromLoginLink({ link: loginLink.link, url: webTestCookout().url });
   return { client: clientWith(token), identity, token };
 }
 
@@ -116,68 +118,14 @@ it("an identity event for someone else keeps the logged-in identity's object", {
   expect(store.session.snapshot()).toBe(before);
 });
 
-it("with no session cookie, the session is logged out with no refusal, naming the server's sign-in provider", {
-  timeout: 5000,
-}, async () => {
+it("with no session cookie, the session is logged out with no refusal", { timeout: 5000 }, async () => {
   expect.hasAssertions();
 
   const { store } = opened(createCookoutClient({ env: {}, url: webTestCookout().url }));
 
   await vi.waitFor(() => {
-    expect(store.session.snapshot()).toStrictEqual({
-      refusal: null,
-      signInWith: { label: "single sign-on", start: "https://board.example.com/v1/oidc/start" },
-      status: "logged-out",
-    });
+    expect(store.session.snapshot()).toStrictEqual({ refusal: null, status: "logged-out" });
   });
-});
-
-it("a session that can't reach the server names no sign-in provider", { timeout: 5000 }, async () => {
-  expect.hasAssertions();
-
-  const { store } = opened(createCookoutClient({ env: {}, url: UNREACHABLE_URL }));
-
-  await vi.waitFor(() => {
-    expect(store.session.snapshot()).toMatchObject({ refusal: { code: "unreachable" }, signInWith: null });
-  });
-});
-
-it("a server with single sign-on off names no sign-in provider", { timeout: 5000 }, async () => {
-  expect.hasAssertions();
-
-  const client = createCookoutClient({ env: {}, url: webTestCookout().url });
-  const { store } = opened({
-    ...client,
-    signIn: async () => {
-      await Promise.resolve();
-      return { oidc: false };
-    },
-  });
-
-  await vi.waitFor(() => {
-    expect(store.session.snapshot()).toStrictEqual({ refusal: null, signInWith: null, status: "logged-out" });
-  });
-
-  expect(signInWith(store.snapshot())).toBeNull();
-});
-
-it("logging in with an agent's token is refused with human_only, and a human's token logs in", {
-  timeout: 5000,
-}, async () => {
-  expect.hasAssertions();
-
-  const { token } = await createTestAgent({ by: adminClient(), name: "store-session-agent", owner: "admin" });
-  const ada = await human("store-session-login-ada");
-  const { store } = opened(createCookoutClient({ env: {}, url: webTestCookout().url }));
-  store.session.logIn(token);
-
-  await vi.waitFor(() => {
-    expect(store.session.snapshot()).toMatchObject({ refusal: { code: "human_only" }, status: "logged-out" });
-  });
-
-  store.logIn(ada.token);
-
-  await expect(loggedInAs(store, ada.identity.name)).resolves.toBeUndefined();
 });
 
 it("when the link comes back, the logged-in identity is read again, so a display name set in the gap shows", {
@@ -262,11 +210,7 @@ it("logging out asks the server to end the session, and then the session is logg
   store.session.logOut();
 
   await vi.waitFor(() => {
-    expect(store.session.snapshot()).toStrictEqual({
-      refusal: null,
-      signInWith: { label: "single sign-on", start: "https://board.example.com/v1/oidc/start" },
-      status: "logged-out",
-    });
+    expect(store.session.snapshot()).toStrictEqual({ refusal: null, status: "logged-out" });
   });
 
   expect(logout.mock.calls).toStrictEqual([[]]);
@@ -284,4 +228,58 @@ it("a log out the server can't answer checks again, keeping whoever is still log
   store.session.logOut();
 
   await expect(loggedInAs(store, ada.identity.name)).resolves.toBeUndefined();
+});
+
+interface HeldWhoami {
+  readonly client: CookoutClient;
+  readonly asked: Promise<null>;
+  readonly answered: () => Promise<null>;
+}
+
+function whoamiHeldBack(client: CookoutClient): HeldWhoami {
+  const held = Promise.withResolvers<null>();
+  const asked = Promise.withResolvers<null>();
+  const answered = Promise.withResolvers<null>();
+  async function whoami(): ReturnType<CookoutClient["whoami"]> {
+    asked.resolve(null);
+    await held.promise;
+    try {
+      return await client.whoami();
+    } finally {
+      globalThis.queueMicrotask(() => {
+        answered.resolve(null);
+      });
+    }
+  }
+  return {
+    answered: async () => {
+      held.resolve(null);
+      const done = await answered.promise;
+      return done;
+    },
+    asked: asked.promise,
+    client: { ...client, whoami },
+  };
+}
+
+async function secretFor(name: IdentityName): Promise<string> {
+  const { link } = await adminClient().createLoginLink(name);
+  const [, secret = ""] = link.split(loginLinkWebPath);
+  return secret;
+}
+
+it("a login link redeemed while the first session check is out stays logged in when that check's refusal arrives", {
+  timeout: 5000,
+}, async () => {
+  expect.hasAssertions();
+
+  const ada = await human("store-session-late-check-ada");
+  const held = whoamiHeldBack(createCookoutClient({ env: {}, url: webTestCookout().url }));
+  const { store } = opened(held.client);
+  await held.asked;
+  store.session.loginLink.redeem(await secretFor(ada.identity.name));
+  await loggedInAs(store, ada.identity.name);
+  await held.answered();
+
+  expect(store.session.snapshot()).toMatchObject({ identity: { name: ada.identity.name }, status: "logged-in" });
 });

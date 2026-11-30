@@ -1,12 +1,12 @@
-import { changesetMissing, packageShips } from "./lib/changesets.ts";
+import { duplicateNumbers, takenOnV1 } from "./lib/adr-numbers.ts";
 import { existsSync, readFileSync } from "node:fs";
-import type { Change } from "./lib/changesets.ts";
 import { MIGRATION_LISTS } from "./lib/migration-lists.ts";
 import type { SpawnSyncReturns } from "node:child_process";
 import { adrEdits } from "./lib/adr-append-only.ts";
-import { duplicateNumbers } from "./lib/adr-numbers.ts";
 import { migrationsInserted } from "./lib/migrations-append-only.ts";
+import { mixedLocalActions } from "./lib/workflow-actions.ts";
 import { spawnSync } from "node:child_process";
+import { testResultsUploadFindings } from "./lib/test-results-uploads.ts";
 
 const SELF = "scripts/hygiene.ts";
 const WIKI = "personal-wiki";
@@ -67,17 +67,27 @@ const envExample = () => {
   ];
 };
 
+const ONCE = 1;
+
 function readmeSettings(): readonly string[] {
   if (!existsSync("README.md")) {
     return ["README.md is missing."];
   }
   const readme = readFileSync("README.md", "utf8");
-  return [...configReads()]
-    .filter((name) => !readme.includes(`\n- \`${name}\` (`))
-    .map(
-      (name) =>
+  return [...configReads()].flatMap((name) => {
+    const lines = readme.split("\n").filter((line) => line.startsWith(`- \`${name}\` (`)).length;
+    if (lines < ONCE) {
+      return [
         `config reads ${name}, but the README's Settings section has no line for it, such as "- \`${name}\` (default …): …".`,
-    );
+      ];
+    }
+    if (lines > ONCE) {
+      return [
+        `the README's Settings section has ${lines} lines for ${name}; keep one, so the list says each setting once.`,
+      ];
+    }
+    return [];
+  });
 }
 
 const wikiCitations = () =>
@@ -137,6 +147,13 @@ function appendOnlyAdrs(): readonly string[] {
   });
 }
 
+function adrsTakenOnV1(): readonly string[] {
+  return takenOnV1({
+    added: git(["diff", "--name-only", "--no-renames", "--diff-filter=A", ...adrSides(), "--", ADRS]),
+    v1: git(["ls-tree", "--name-only", "origin/v1", "--", "docs/adr/"]),
+  });
+}
+
 function headList(file: string): string {
   if (!existsSync(file)) {
     return "";
@@ -144,15 +161,15 @@ function headList(file: string): string {
   return readFileSync(file, "utf8");
 }
 
-function deployedList(tag: string, file: string): readonly string[] {
-  if (!git(["ls-tree", "--name-only", tag, "--", file]).includes(file)) {
+function listSince(ref: string, name: string, file: string): readonly string[] {
+  if (!git(["ls-tree", "--name-only", ref, "--", file]).includes(file)) {
     return [];
   }
-  const shown = spawnSync("git", ["show", `${tag}:${file}`], GIT_OUTPUT);
+  const shown = spawnSync("git", ["show", `${ref}:${file}`], GIT_OUTPUT);
   if (failed(shown)) {
-    return [`git show ${tag}:${file} failed: ${shown.stderr}`];
+    return [`git show ${ref}:${file} failed: ${shown.stderr}`];
   }
-  return migrationsInserted({ base: shown.stdout, baseName: tag, file, head: headList(file) });
+  return migrationsInserted({ base: shown.stdout, baseName: name, file, head: headList(file) });
 }
 
 function deployedMigrations(): readonly string[] {
@@ -162,38 +179,27 @@ function deployedMigrations(): readonly string[] {
       "found no deploy/* tag that HEAD contains, so can't check the migrations list against production's. Run git fetch --tags; the Deploy workflow tags each deployed commit deploy/<short-sha>.",
     ];
   }
-  return MIGRATION_LISTS.flatMap((file) => deployedList(tag, file));
+  return MIGRATION_LISTS.flatMap((file) => listSince(tag, tag, file));
 }
 
-const MERGE_PARENTS_LINE = 3;
-
-function isMergeOnV1(): boolean {
-  const [mergeBase = ""] = git(["merge-base", "HEAD", "origin/v1"]);
-  const headAndParents = git(["rev-list", "--parents", "--max-count=1", "HEAD"]).join(" ").split(" ");
-  const [head] = headAndParents;
-  return head === mergeBase && headAndParents.length >= MERGE_PARENTS_LINE;
-}
-
-function change(line: string): Change {
-  const [status = "", ...files] = line.split("\t");
-  const [kind = ""] = status;
-  const [file = ""] = files.toReversed();
-  return { file, status: kind };
-}
-
-function changesetSides(): readonly string[] {
-  if (STAGED) {
-    return ["--cached", comparedBase()];
-  }
-  return [comparedBase(), "HEAD"];
-}
-
-async function changesets(): Promise<readonly string[]> {
-  if (!STAGED && isMergeOnV1()) {
+function v1Migrations(): readonly string[] {
+  const base = comparedBase();
+  if (base === "") {
     return [];
   }
-  const changes = git(["diff", "--name-status", "--find-renames", ...changesetSides()]).map((line) => change(line));
-  return changesetMissing({ changes, ships: await packageShips() });
+  return MIGRATION_LISTS.flatMap((file) => listSince(base, "v1", file));
+}
+
+function workflowFiles(): readonly { readonly path: string; readonly text: string }[] {
+  return git(["ls-files", ".github/workflows/*.yml"]).map((file) => ({ path: file, text: readFileSync(file, "utf8") }));
+}
+
+function workflowActions(): readonly string[] {
+  return mixedLocalActions(workflowFiles());
+}
+
+function testResultsUploads(): readonly string[] {
+  return testResultsUploadFindings(workflowFiles());
 }
 
 const failures = [
@@ -204,8 +210,11 @@ const failures = [
   ...wikiCitations(),
   ...adrNumbers(),
   ...appendOnlyAdrs(),
+  ...adrsTakenOnV1(),
   ...deployedMigrations(),
-  ...(await changesets()),
+  ...v1Migrations(),
+  ...workflowActions(),
+  ...testResultsUploads(),
 ];
 for (const failure of failures) {
   console.error(`hygiene: ${failure}`);

@@ -48,13 +48,17 @@ const lastQuietSecond: Effect.Effect<void> = Effect.andThen(
 it.effect("cookout inbox prints an agent deactivated after 90 days with no activity", () =>
   Effect.gen(function* inboxEntry() {
     const { env } = yield* adaOwnsAQuietAgent;
+    const before = yield* runCookout({ args: ["inbox"], env });
     yield* lastQuietSecond;
     const listed = yield* runCookout({ args: ["inbox"], env });
 
-    expect(listed).toMatchObject({
-      exitCode: EXIT_SUCCESS,
-      stdoutJson: { deactivatedQuietAgents: [{ identity: { name: "ada/scout" }, read: false, text: TEXT }] },
-    });
+    expect([before, listed]).toMatchObject([
+      { exitCode: EXIT_SUCCESS, stdoutJson: { deactivatedQuietAgents: [] } },
+      {
+        exitCode: EXIT_SUCCESS,
+        stdoutJson: { deactivatedQuietAgents: [{ identity: { name: "ada/scout" }, read: false, text: TEXT }] },
+      },
+    ]);
   }).pipe(Effect.provide(services)),
 );
 

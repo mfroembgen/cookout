@@ -17,6 +17,11 @@ const refusals: Readonly<Record<Cause, Refusal>> = {
     message: "This identity was deactivated, so none of its tokens work.",
     status: UNAUTHORIZED,
   },
+  "key revoked": {
+    code: "token_revoked",
+    message: "This agent key was revoked, or what made it was. Ask the agent's owner for a new one.",
+    status: UNAUTHORIZED,
+  },
   left: {
     code: agentSessionRevoked,
     message: "This agent session token was revoked by leave. Join again.",
@@ -33,13 +38,20 @@ const refusals: Readonly<Record<Cause, Refusal>> = {
     message: "This token was rotated. Use the new one.",
     status: UNAUTHORIZED,
   },
+  "session revoked": {
+    code: "token_unknown",
+    message: "This session was revoked, or what made it was. Log in again.",
+    status: UNAUTHORIZED,
+  },
 };
 
 const reasons: Readonly<Record<Cause, OfflineReason>> = {
   deactivated: "deactivated",
+  "key revoked": "session revoked",
   left: "left",
   revoked: "session revoked",
   rotated: "token rotated",
+  "session revoked": "session revoked",
 };
 
 function refusalFor(cause: Cause): Refusal {
@@ -76,6 +88,16 @@ function hashOf(sentWith: SentWith): TokenHash | null {
   return null;
 }
 
+function credentialOf(sentWith: SentWith): Option.Option<TokenHash> {
+  if (sentWith.kind === "agent session") {
+    return Option.some(sentWith.hash);
+  }
+  if (sentWith.kind === "agent key") {
+    return Option.some(sentWith.hash);
+  }
+  return sentWith.loginCredential;
+}
+
 function sentWithEnded(tokens: EndedTokens): (connection: Connection) => boolean {
   return ({ sentWith }) => {
     if (tokens.kind === "all") {
@@ -87,7 +109,7 @@ function sentWithEnded(tokens: EndedTokens): (connection: Connection) => boolean
     if (tokens.kind === "agent sessions") {
       return sentWith.kind === "agent session";
     }
-    return sentWith.kind === "identity token";
+    return Option.exists(credentialOf(sentWith), (hash) => tokens.hashes.includes(hash));
   };
 }
 

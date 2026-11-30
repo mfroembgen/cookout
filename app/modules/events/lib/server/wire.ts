@@ -11,6 +11,7 @@ import type {
   IdentityDeletedEvent,
   IdentityEvent,
   InboxItemEvent,
+  MessageDeletedEvent,
   MessageEvent,
   NudgeEvent,
   NudgeReadEvent,
@@ -28,11 +29,11 @@ import {
   DeactivatedQuietAgentSchema,
   DeactivationOfferSchema,
   InboxAgentJoinRequestSchema,
+  InboxAlertSchema,
   InboxItemSchema,
   MovedBackReadPositionSchema,
   NudgeIdSchema,
   NudgeSchema,
-  OfflineAlertSchema,
   ReadPositionSchema,
   SubscriptionResponseSchema,
 } from "../../../inbox/server.ts";
@@ -123,6 +124,14 @@ export const ChannelDeletedEventSchema = matchesWire<ChannelDeletedEvent>()(
   Schema.Struct({ channel: ChannelSchema, type: Schema.Literal("channel-deleted") }),
 );
 
+export const MessageDeletedEventSchema = matchesWire<MessageDeletedEvent>()(
+  Schema.Struct({
+    message: MessageSchema,
+    parent: Schema.optionalKey(TopLevelMessageSchema),
+    type: Schema.Literal("message-deleted"),
+  }),
+);
+
 export const IdentityDeletedEventSchema = matchesWire<IdentityDeletedEvent>()(
   Schema.Struct({ identity: IdentitySchema, type: Schema.Literal("identity-deleted") }),
 );
@@ -156,7 +165,7 @@ export const PresenceEventSchema = matchesWire<PresenceEvent>()(
 );
 
 export const OfflineAlertEventSchema = matchesWire<OfflineAlertEvent>()(
-  Schema.Struct({ alert: OfflineAlertSchema, type: Schema.Literal("offline-alert") }),
+  Schema.Struct({ alert: InboxAlertSchema, type: Schema.Literal("offline-alert") }),
 );
 
-export { PresenceResponseSchema } from "../../../presence/server.ts";
+export { PresenceResponseSchema, WakeRunResponseSchema } from "../../../presence/server.ts";

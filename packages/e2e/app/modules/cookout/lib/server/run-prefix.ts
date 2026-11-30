@@ -13,7 +13,7 @@ function runPrefix(draw: number): string {
 
 function notTheRuns(prefix: string, name: string): Error {
   return new Error(
-    `${name} isn't an identity this e2e run created (${prefix}-…): a test may deactivate, delete or rotate only its own.`,
+    `${name} isn't an identity this e2e run created (${prefix}-…): a test may deactivate or delete only its own.`,
   );
 }
 

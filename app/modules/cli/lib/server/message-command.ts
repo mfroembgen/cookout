@@ -1,13 +1,14 @@
 import { Argument, Command, Flag } from "effect/cli";
-import type { ListMessagesQuery, MessageId } from "../../../messages/index.ts";
+import type { ListMessagesQuery, PostMessageRequest, ThreadSort } from "../../../messages/client.ts";
 import { Option, Schema } from "effect";
 import { answer, answered, refused } from "./output.ts";
 import { attachFlag, postAttaching } from "./attachments.ts";
 import type { AgentSessionStateNeeds } from "./agent-session-state.ts";
 import type { CommandFailed } from "./output.ts";
 import type { Effect } from "effect";
-import type { PostMessageRequest } from "../../../messages/client.ts";
+import type { MessageId } from "../../../messages/index.ts";
 import { isMessageId } from "../../../messages/index.ts";
+import { threadSorts } from "../../../messages/client.ts";
 
 interface PostFlags {
   readonly attach: readonly string[];
@@ -17,6 +18,7 @@ interface PostFlags {
   readonly replyTo: Option.Option<number>;
   readonly seen: Option.Option<number>;
   readonly text: string;
+  readonly title: Option.Option<string>;
 }
 
 interface UsageProblem {
@@ -36,9 +38,14 @@ const seenWithoutReplyTo: UsageProblem = {
   message: "--seen says how far you have read the thread you reply in: give it with --reply-to <message-id>.",
 };
 
-function usageProblem({ close, replyTo, seen }: PostFlags): Option.Option<UsageProblem> {
+const titleOnReply: UsageProblem = {
+  code: "usage",
+  message: "--title names a new thread, and a reply joins one: give it without --reply-to.",
+};
+
+function usageProblem({ close, replyTo, seen, title }: PostFlags): Option.Option<UsageProblem> {
   if (Option.isSome(replyTo)) {
-    return Option.none();
+    return Option.map(title, () => titleOnReply);
   }
   if (close) {
     return Option.some(closeWithoutReplyTo);
@@ -53,11 +60,12 @@ function withClose(request: PostMessageRequest, close: boolean): PostMessageRequ
   return request;
 }
 
-function postRequest({ channel, close, data, replyTo, seen, text }: PostFlags): PostMessageRequest {
+function postRequest({ channel, close, data, replyTo, seen, text, title }: PostFlags): PostMessageRequest {
   const withData = Option.match(data, { onNone: () => NOTHING, onSome: (value) => ({ data: value }) });
   const withReplyTo = Option.match(replyTo, { onNone: () => NOTHING, onSome: (value) => ({ replyTo: value }) });
   const withSeen = Option.match(seen, { onNone: () => NOTHING, onSome: (value) => ({ seen: value }) });
-  return withClose({ channel, text, ...withData, ...withReplyTo, ...withSeen }, close);
+  const withTitle = Option.match(title, { onNone: () => NOTHING, onSome: (value) => ({ title: value }) });
+  return withClose({ channel, text, ...withData, ...withReplyTo, ...withSeen, ...withTitle }, close);
 }
 
 function posted(flags: PostFlags): Effect.Effect<void, CommandFailed, AgentSessionStateNeeds> {
@@ -81,12 +89,19 @@ const replyToFlag = Flag.Int("reply-to").pipe(
 const seenFlag = Flag.Int("seen").pipe(
   Flag.optional,
   Flag.withDescription(
-    "With --reply-to: you have read the thread up to this later message. Newer replies by others get it refused with thread_moved.",
+    "With --reply-to: you have read the thread up to this later message. Newer replies by others get it refused with thread_moved, and a thread deleted since with thread_deleted.",
   ),
 );
 const closeFlag = Flag.Boolean("close").pipe(
   Flag.withDefault(false),
   Flag.withDescription("With --reply-to, also close the thread, in the same step as the reply."),
+);
+
+const titleFlag = Flag.String("title").pipe(
+  Flag.optional,
+  Flag.withDescription(
+    "Post a titled thread: its Thread title, one line, at most 100 characters after trimming. Not with --reply-to.",
+  ),
 );
 
 const messagePostCommand = Command.make(
@@ -99,6 +114,7 @@ const messagePostCommand = Command.make(
     replyTo: replyToFlag,
     seen: seenFlag,
     text: textArgument,
+    title: titleFlag,
   },
   (flags) =>
     Option.match(usageProblem(flags), {
@@ -107,7 +123,7 @@ const messagePostCommand = Command.make(
     }),
 ).pipe(
   Command.withDescription(
-    "Post a message, or a reply with --reply-to, which --close also closes in one step. --attach adds files.",
+    "Post a message, titled with --title, or a reply with --reply-to, which --close also closes in one step. --attach adds files.",
   ),
 );
 
@@ -138,15 +154,52 @@ const beforeFlag = Flag.Int("before").pipe(
 const limitFlag = Flag.Int("limit").pipe(Flag.optional, Flag.withDescription("1-200 messages. Default 50."));
 const messageIdArgument = Argument.Int("message-id").pipe(Argument.filterMap(messageIdOf, notAMessageId));
 
+const sortFlag = Flag.Literals("sort", threadSorts).pipe(
+  Flag.optional,
+  Flag.withDescription(
+    "posted (the default), active (newest activity first) or least-active (oldest activity first). A thread's " +
+      "activity is its newest reply, or when it was posted. Keep it for each page.",
+  ),
+);
+const cursorFlag = Flag.String("cursor").pipe(
+  Flag.optional,
+  Flag.withDescription("Go on from the previous page: its cursor, with the same --sort."),
+);
+
+interface SortedListFlags extends ListFlags {
+  readonly cursor: Option.Option<string>;
+  readonly sort: Option.Option<ThreadSort>;
+}
+
+function listQuery(flags: SortedListFlags): ListMessagesQuery {
+  const withCursor = Option.match(flags.cursor, { onNone: () => NOTHING, onSome: (value) => ({ cursor: value }) });
+  const withSort = Option.match(flags.sort, { onNone: () => NOTHING, onSome: (value) => ({ sort: value }) });
+  return { ...pageQuery(flags), ...withCursor, ...withSort };
+}
+
 const messageListCommand = Command.make(
   "list",
-  { before: beforeFlag, channel: channelArgument, limit: limitFlag },
-  (flags) => answer((client) => client.listMessages(flags.channel, pageQuery(flags))),
-).pipe(Command.withDescription("List a channel's top-level messages, oldest first: the newest page, or --before."));
+  { before: beforeFlag, channel: channelArgument, cursor: cursorFlag, limit: limitFlag, sort: sortFlag },
+  (flags) => answer((client) => client.listMessages(flags.channel, listQuery(flags))),
+).pipe(
+  Command.withDescription(
+    "List a channel's top-level messages, the sort's first thread last (posted: oldest first): the first page, " +
+      "then --cursor, or --before.",
+  ),
+);
+
+const messageDeleteCommand = Command.make("delete", { id: messageIdArgument }, ({ id }) =>
+  answer((client) => client.deleteMessage(id)),
+).pipe(
+  Command.withDescription(
+    "Delete a message and print it as it was: your own, or anyone's as an admin human. A top-level message takes its " +
+      "whole thread with it. There is no undo.",
+  ),
+);
 
 const messageCommand = Command.make("message").pipe(
-  Command.withDescription("Post messages and page through a channel's messages."),
-  Command.withSubcommands([messagePostCommand, messageListCommand]),
+  Command.withDescription("Post, page through and delete a channel's messages."),
+  Command.withSubcommands([messagePostCommand, messageListCommand, messageDeleteCommand]),
 );
 
 export { beforeFlag, channelArgument, limitFlag, messageCommand, messageIdArgument, pageQuery };

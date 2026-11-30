@@ -1,21 +1,23 @@
 import { Array as Arr, Context, Effect, Layer, Random, Redacted, String as Str } from "effect";
 import type { BinNeeds, BinResult, BinRun } from "./bin.ts";
-import type { ChannelResponse, CookoutClient, Identity, IdentityWithTokenResponse } from "@ai-hero/cookout/sdk";
+import type { ChannelResponse, CookoutClient, Identity } from "@ai-hero/cookout/sdk";
+import type { CreatedIdentity, JoinAgent } from "./session.ts";
+import { FetchHttpClient, HttpClient } from "effect/http";
 import { e2eAdminToken, e2eUrl } from "../../../config/server.ts";
 import { e2eNameStart, requireRunIdentity, runPrefix, runPrefixSpace } from "./run-prefix.ts";
 import type { Config } from "effect";
-import type { JoinAgent } from "./session.ts";
 import { createCookoutClient } from "@ai-hero/cookout/sdk";
 import { joinAgentWith } from "./session.ts";
 import { runBin } from "./bin.ts";
+import { sessionFromLoginLink } from "./login-link.ts";
 
 interface CookoutUnderTestService {
   readonly url: string;
   readonly prefix: string;
   readonly admin: CookoutClient;
   readonly owner: Effect.Effect<CookoutClient>;
-  readonly createAgent: (name: string) => Effect.Effect<IdentityWithTokenResponse>;
-  readonly createHuman: (name: string) => Effect.Effect<IdentityWithTokenResponse>;
+  readonly createAgent: (name: string) => Effect.Effect<CreatedIdentity>;
+  readonly createHuman: (name: string) => Effect.Effect<CreatedIdentity>;
   readonly createChannel: (name: string) => Effect.Effect<ChannelResponse>;
   readonly deactivateIdentity: (name: string) => Effect.Effect<void>;
   readonly runCookout: (run: BinRun) => Effect.Effect<BinResult, never, BinNeeds>;
@@ -76,11 +78,22 @@ function createUnsubscribedChannel(admin: CookoutClient, name: string): Effect.E
   });
 }
 
-function humanCreator(
-  admin: CookoutClient,
-  prefix: string,
-): (name: string) => Effect.Effect<IdentityWithTokenResponse> {
-  return (name) => Effect.promise(() => admin.createIdentity({ kind: "human", name: `${prefix}-${name}` }));
+interface HumanCreating {
+  readonly admin: CookoutClient;
+  readonly http: HttpClient.HttpClient;
+  readonly prefix: string;
+  readonly url: string;
+}
+
+function humanCreator({ admin, http, prefix, url }: HumanCreating): (name: string) => Effect.Effect<CreatedIdentity> {
+  return (name) =>
+    Effect.gen(function* createHuman() {
+      const { identity, loginLink } = yield* Effect.promise(() =>
+        admin.createIdentity({ kind: "human", name: `${prefix}-${name}` }),
+      );
+      const token = yield* sessionFromLoginLink({ http, link: loginLink.link, url });
+      return { identity, token };
+    });
 }
 
 interface AdminConnection {
@@ -102,19 +115,22 @@ const cookoutUnderTest: Layer.Layer<CookoutUnderTest> = Layer.effect(
   CookoutUnderTest,
   Effect.gen(function* startRun() {
     const { admin, url } = yield* adminClient;
+    const http = yield* HttpClient.HttpClient;
     const draw = yield* Random.nextIntBetween(NO_DRAW, runPrefixSpace);
     const prefix = runPrefix(draw);
     yield* Effect.addFinalizer(() =>
       Effect.andThen(deleteChannelsStartingWith(admin, `${prefix}-`), removeRunIdentities(admin, prefix)),
     );
-    const createHuman = humanCreator(admin, prefix);
+    const createHuman = humanCreator({ admin, http, prefix, url });
     const owner = yield* Effect.cached(createHuman("owner"));
-    function createAgent(name: string): Effect.Effect<IdentityWithTokenResponse> {
+    function createAgent(name: string): Effect.Effect<CreatedIdentity> {
       const agent = `${prefix}-${name}`;
-      return Effect.flatMap(owner, ({ identity }) =>
+      return Effect.flatMap(owner, ({ identity, token: ownerToken }) =>
         Effect.gen(function* createUnnamedAgent() {
           const asked = { displayName: agent, kind: "agent", name: agent, owner: identity.name } as const;
-          const { token } = yield* Effect.promise(() => admin.createIdentity(asked));
+          yield* Effect.promise(() => admin.createIdentity(asked));
+          const ownerClient = createCookoutClient({ token: ownerToken, url });
+          const { token } = yield* Effect.promise(() => ownerClient.createAgentKey(agent, { name: "e2e" }));
           const cleared = yield* Effect.promise(() => admin.setDisplayName(agent, null));
           return { ...cleared, token };
         }),
@@ -134,6 +150,6 @@ const cookoutUnderTest: Layer.Layer<CookoutUnderTest> = Layer.effect(
       url,
     };
   }).pipe(Effect.orDie),
-);
+).pipe(Layer.provide(FetchHttpClient.layer));
 
 export { CookoutUnderTest, type CookoutUnderTestService, cookoutUnderTest, deleteE2eChannels };

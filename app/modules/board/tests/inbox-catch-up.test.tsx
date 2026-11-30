@@ -155,13 +155,13 @@ it("the Earlier list reads on past a page of only unread items, on load and on l
   });
 });
 
-it("a reader with nothing has an empty Inbox, Earlier and alerts", { timeout: 10_000 }, async () => {
+it("a new reader has an empty Inbox and Earlier, and only their login link's alert", { timeout: 10_000 }, async () => {
   expect.hasAssertions();
 
   const { store } = await loaded({ client: await readerIn(["web-inbox-empty"]) });
 
-  expect({ alerts: alertsOf(store.snapshot()), earlier: earlierIds(store) }).toStrictEqual({
-    alerts: { alerts: [], status: "loaded" },
+  expect({ alerts: alertsOf(store.snapshot()), earlier: earlierIds(store) }).toMatchObject({
+    alerts: { alerts: [{ login: { via: "login link" } }], status: "loaded" },
     earlier: [],
   });
 });

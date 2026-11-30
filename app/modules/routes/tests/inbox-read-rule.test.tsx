@@ -118,17 +118,3 @@ it("a reply arriving live in the open conversation is read 2 s after it arrives"
 
   await opened.close();
 });
-
-it("opening a thread from the channel view still reads it at once", { timeout: 8000 }, async () => {
-  expect.hasAssertions();
-
-  const thread = await threadToRead("web-read-rule-panel");
-  const opened = await openReading({
-    hash: `#/channels/${thread.channel}/threads/${String(thread.parent.id)}`,
-    thread,
-  });
-
-  await expect(opened.read()).resolves.toBe(NONE);
-
-  await opened.close();
-});

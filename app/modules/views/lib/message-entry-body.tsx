@@ -1,4 +1,3 @@
-import { FeedRowClosed } from "../../design-system/feed.tsx";
 import type { Message } from "../../sdk/index.ts";
 import { MessageContent } from "./message-content.tsx";
 import type { ReactNode } from "react";
@@ -10,9 +9,9 @@ import { threadSummaryOf } from "./message-marks.ts";
 interface MessageEntryBodyProps {
   readonly me: string;
   readonly message: Message;
-  readonly closed: boolean;
   readonly href: string | null;
   readonly news: ThreadNews | null;
+  readonly opened: boolean;
 }
 
 export function MessageEntryBody(props: MessageEntryBodyProps): ReactNode {
@@ -20,9 +19,8 @@ export function MessageEntryBody(props: MessageEntryBodyProps): ReactNode {
   const summary = threadSummaryOf(props.message);
   return (
     <>
-      <MessageContent me={props.me} message={props.message} />
+      <MessageContent me={props.me} message={props.message} opened={props.opened} />
       <ScheduledMarker message={props.message} />
-      <FeedRowClosed closed={props.closed} />
       {href !== null && summary !== null && <ReplySummary href={href} news={props.news} summary={summary} />}
     </>
   );

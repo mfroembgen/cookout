@@ -1,6 +1,6 @@
 import type { Failure, PostState } from "./failure.ts";
-import type { MessageId, ReadPosition } from "../../sdk/index.ts";
-import type { CallState } from "./command-call.ts";
+import type { MessageId, ReadPosition, ThreadSort } from "../../sdk/index.ts";
+import type { CallState } from "./webhook-command-call.ts";
 
 type OlderState = { readonly status: "idle" } | { readonly status: "loading" } | Failure;
 
@@ -14,12 +14,16 @@ interface PageLoaded {
   readonly status: "loaded";
   readonly ids: readonly MessageId[];
   readonly hasMore: boolean;
+  readonly sort: ThreadSort;
+  readonly readIn: ThreadSort;
+  readonly cursor: string | null;
   readonly older: OlderState;
   readonly read: ReadState;
   readonly call: CallState;
   readonly callData: string;
   readonly post: PostState;
   readonly expanded: ReadonlyMap<MessageId, number>;
+  readonly deleted: ReadonlySet<MessageId>;
 }
 
 type PageState = { readonly status: "loading" } | Failure | PageLoaded;
@@ -30,6 +34,9 @@ interface ThreadLoaded {
   readonly replies: readonly MessageId[];
   readonly read: ReadState;
   readonly reply: PostState;
+  readonly call: CallState;
+  readonly callData: string;
+  readonly deleted: ReadonlySet<MessageId>;
 }
 
 type ThreadState = { readonly status: "loading" } | Failure | ThreadLoaded;

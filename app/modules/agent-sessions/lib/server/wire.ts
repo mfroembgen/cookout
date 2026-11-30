@@ -1,9 +1,15 @@
-import { AgentIdentitySchema, SentDescriptionSchema, SentDisplayNameSchema } from "../../../identities/server.ts";
+import {
+  AgentIdentitySchema,
+  SentDescriptionSchema,
+  SentDisplayNameSchema,
+  approvalRequestDetailsFields,
+} from "../../../identities/server.ts";
 import type {
   AgentJoinCollectedResponse,
   AgentJoinRequestResponse,
   AgentJoinRequestStartedResponse,
   AgentSessionResponse,
+  DenyAgentJoinResponse,
   LeaveResponse,
   ListAgentSessionsResponse,
   ListedAgentSession,
@@ -127,6 +133,7 @@ const AgentJoinCollectedResponseSchema = matchesWire<AgentJoinCollectedResponse>
 );
 
 const AgentJoinRequestViewSchema = Schema.Struct({
+  ...approvalRequestDetailsFields,
   approved: Schema.Boolean,
   as: Schema.String,
   creates: Schema.Boolean,
@@ -140,6 +147,10 @@ const AgentJoinRequestViewSchema = Schema.Struct({
 
 const AgentJoinRequestResponseSchema = matchesWire<AgentJoinRequestResponse>()(
   Schema.Struct({ agentJoinRequest: AgentJoinRequestViewSchema }),
+);
+
+const DenyAgentJoinResponseSchema = matchesWire<DenyAgentJoinResponse>()(
+  Schema.Struct({ denied: Schema.Literal(true), userCode: UserCodeSchema }),
 );
 
 const CreateJoinCodeRequestSchema = Schema.Struct({
@@ -168,6 +179,7 @@ export {
   AgentSessionResponseSchema,
   ApproveAgentJoinRequestSchema,
   CollectAgentJoinRequestSchema,
+  DenyAgentJoinResponseSchema,
   JoinRequestSchema,
   LeaveResponseSchema,
   ListAgentSessionsResponseSchema,

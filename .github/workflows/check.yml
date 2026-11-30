@@ -1,24 +1,14 @@
 name: Check
 
-# Check runs once per commit, on v1 and the merge-ticket-* branches only (#605): a worker runs
-# `pnpm check` before opening a pull request, and the merge-ticket run is the gate. It doesn't run on
-# pull_request or on ticket-* pushes, which ran it twice per commit and queued the landing runs behind
-# them. A push to main doesn't run it: main is only fast-forwarded to a commit v1's push run already
-# checked. A Check run has 8 jobs, so 2 fit at once in GitHub's 20 concurrent jobs. The e2e suite, the
-# published client and pack smoke run in the Release workflow, before it publishes.
 on:
-  push:
-    branches: [v1, "merge-ticket-*"]
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# Each v1 push run gets a group of its own, so a newer push neither cancels it nor replaces it in
-# the queue. Other refs share one group per ref, where a newer push cancels the older run.
 concurrency:
-  group: check-${{ github.ref }}-${{ github.ref == 'refs/heads/v1' && github.sha || 'latest' }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/v1' }}
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   # The 8 static checks, one step each, one after another on one runner: the job stops at the first
@@ -36,120 +26,91 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           cache-name: static
-      - name: Pick the lint baseline's base
-        env:
-          BEFORE: ${{ github.event.before }}
+      - name: Compare the fork with its upstream release
         run: |
-          if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then BEFORE=HEAD^; fi
-          echo "BASE=$BEFORE" >> "$GITHUB_ENV"
+          base="$(cat .github/fork-upstream.sha)"
+          git merge-base --is-ancestor "$base" HEAD
+          git update-ref refs/remotes/origin/v1 "$base"
+          echo "BASE=$base" >> "$GITHUB_ENV"
       - name: pnpm check --job=lint
         env:
           NODE_COMPILE_CACHE: node_modules/.cache/node-compile
-        run: node scripts/check.ts --job=lint --base="$BASE" --ci
+        run: node scripts/check.ts --job=lint --base="$BASE" --all --ci
       - name: pnpm check --job=canaries
         env:
           NODE_COMPILE_CACHE: node_modules/.cache/node-compile
-        run: node scripts/check.ts --job=canaries --ci
+        run: node scripts/check.ts --job=canaries --all --ci
       - name: pnpm check --job=types
         env:
           NODE_COMPILE_CACHE: node_modules/.cache/node-compile
-        run: node scripts/check.ts --job=types --ci
+        run: node scripts/check.ts --job=types --all --ci
       - name: pnpm check --job=fixers
         env:
           NODE_COMPILE_CACHE: node_modules/.cache/node-compile
-        run: node scripts/check.ts --job=fixers --ci
+        run: node scripts/check.ts --job=fixers --all --ci
       - name: pnpm check --job=seams
         env:
           NODE_COMPILE_CACHE: node_modules/.cache/node-compile
-        run: node scripts/check.ts --job=seams --ci
+        run: node scripts/check.ts --job=seams --all --ci
       - name: pnpm check --job=knip
         env:
           NODE_COMPILE_CACHE: node_modules/.cache/node-compile
-        run: node scripts/check.ts --job=knip --ci
+        run: node scripts/check.ts --job=knip --all --ci
       - name: pnpm check --job=format
         env:
           NODE_COMPILE_CACHE: node_modules/.cache/node-compile
-        run: node scripts/check.ts --job=format --ci
+        run: node scripts/check.ts --job=format --all --ci
       - name: pnpm check --job=drift
         env:
           NODE_COMPILE_CACHE: node_modules/.cache/node-compile
-        run: node scripts/check.ts --job=drift --ci
+        run: node scripts/check.ts --job=drift --base="$BASE" --all --ci
 
-  # Every browser test in one job took 205s of a passing run and was cancelled at the 5-minute
-  # limit on loaded runners (#455), so Playwright's --shard splits them, test by test, across 3
-  # jobs: about 70s of tests each at 115 tests. Each shard uploads its JSON report, whose
-  # stats.expected sum is the run's browser test count.
-  browser:
-    name: browser ${{ matrix.shard }}/3
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup
-        with:
-          cache-name: browser
-      # No --with-deps: ubuntu-latest already has every library the headless shell needs, and
-      # --with-deps ran apt-get update and fetched 22 MB of fonts from the Ubuntu mirror, which
-      # sometimes crawled at ~100 kB/s and took 4.5 minutes (#265).
-      - name: Install headless Chromium
-        run: pnpm exec playwright install --only-shell chromium
-      - name: pnpm check --job=browser --shard=${{ matrix.shard }}/3
-        env:
-          NODE_COMPILE_CACHE: node_modules/.cache/node-compile
-        run: node scripts/check.ts --job=browser --shard=${{ matrix.shard }}/3 --ci
-      - name: Upload the per-file test timings
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: test-timings-browser-${{ matrix.shard }}
-          path: |
-            .timings/*.txt
-            .timings/browser.json
-          include-hidden-files: true
-          if-no-files-found: ignore
-      # A local pnpm check fetches the newest of these on its base to pick the browser tests a branch reaches (#444).
-      - name: Upload the browser coverage map
-        uses: actions/upload-artifact@v4
-        with:
-          name: browser-coverage-map-${{ matrix.shard }}
-          path: .browser-coverage/map.json
-          include-hidden-files: true
-          if-no-files-found: ignore
-          retention-days: 30
-
-  # Two shards ran 4-5 minutes each and one was cancelled at the 5-minute limit after 284.7s of
-  # passing tests (#485), so Vitest's --shard splits the test files across 3 jobs. Each uploads its
-  # blob report, and the coverage job merges every vitest-blob-* into one run.
+  # Split by file count, 3 shards took 288, 177 and 157s of tests on a 4-core runner, and the first
+  # was cut off at the 5-minute limit (#707). So 6 jobs each run the test files that give it a sixth
+  # of the time the newest earlier Check run recorded in its test-timings-tests-* artifacts (each
+  # file's whole cost, setup and import included, read from its blob report, #751),
+  # falling back to Vitest's --shard by file count when there are none (scripts/lib/timed-shards.ts).
+  # A shard whose gh call fails reading them fails instead: the others split by the timings, so a
+  # split of its own would leave files to no shard and coverage short (#737).
+  # Each uploads its blob report, and the coverage job merges every vitest-blob-* into one run.
   tests:
-    name: tests ${{ matrix.shard }}/3
+    name: tests ${{ matrix.shard }}/6
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      # To read the timings an earlier run uploaded.
+      actions: read
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
         with:
           cache-name: tests
-      - run: node scripts/check.ts --job=tests --shard=${{ matrix.shard }}/3 --ci
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/check.ts --job=tests --shard=${{ matrix.shard }}/6 --run=${{ github.run_id }} --all --ci
       - uses: actions/upload-artifact@v4
         with:
           name: vitest-blob-${{ matrix.shard }}
           path: .vitest/blob
           include-hidden-files: true
           retention-days: 1
+      - name: Record each test file's whole cost from the blob report
+        if: always()
+        run: node scripts/test-file-costs.ts
       - name: Upload the per-file test timings
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: test-timings-tests-${{ matrix.shard }}
-          path: .timings/*.txt
+          path: |
+            .timings/*.txt
+            .timings/tests.json
+            .timings/tests-costs.json
           include-hidden-files: true
           if-no-files-found: ignore
 
@@ -167,7 +128,7 @@ jobs:
           pattern: vitest-blob-*
           path: .vitest/blob
           merge-multiple: true
-      - run: node scripts/check.ts --job=tests --merge --ci
+      - run: node scripts/check.ts --job=tests --merge --all --ci
       - name: Upload the per-file test timings
         if: always()
         uses: actions/upload-artifact@v4
@@ -176,3 +137,39 @@ jobs:
           path: .timings/*.txt
           include-hidden-files: true
           if-no-files-found: ignore
+
+  # packages/e2e on the Docker image, both legs (SQLite and Postgres), in parallel with the others,
+  # as Release's e2e-docker job runs it (#786). It took 1 m 44 s in Release run 45804002355, less
+  # than a tests shard's job, so it doesn't lengthen the run.
+  e2e-docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+        with:
+          cache-name: e2e-docker
+      - uses: ./.github/actions/install-chromium
+      - run: pnpm e2e:docker
+      # A failed test leaves its error-context.md (the error and the page's ARIA snapshot) and its screenshot in
+      # packages/e2e/test-results. Kept 14 days by job and attempt; a passing run uploads nothing. Files holding a
+      # credential go first (docs/verification.md, "Read a failed e2e run's test results", #1026).
+      - name: Remove credentials from the e2e test results
+        id: secrets
+        if: failure() || cancelled()
+        run: node scripts/test-results-secrets.ts packages/e2e/test-results
+      - name: Upload the e2e test results
+        if: (failure() || cancelled()) && steps.secrets.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-test-results-e2e-docker-attempt-${{ github.run_attempt }}
+          path: packages/e2e/test-results
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 14
+
+  browser:
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/browser.yml

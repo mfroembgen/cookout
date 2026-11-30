@@ -12,3 +12,5 @@
 
 - **A server-side resume for every event kind** (an event cursor or `Last-Event-ID` across the whole stream). Rejected for now, for the reasons above. If the board grows to where reading again on every reconnect is too costly, this is the way to go, and the stores' catch-up would become replaying events.
 - **Reloading the whole page on reconnect.** Rejected: it loses what is typed in the composer and where the page is scrolled.
+
+Superseded in part on 2026-11-29 by [ADR 0165](0165-every-automatic-read-on-the-web-goes-through-the-read-rule.md): catching up reads again but acks nothing; the read rule acks.

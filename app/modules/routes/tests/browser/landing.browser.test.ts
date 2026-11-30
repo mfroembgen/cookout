@@ -12,6 +12,7 @@ const test = base.extend(probeFixtures);
 const BOX = { exact: true, name: "Search" } as const;
 const MESSAGE_BOX = { exact: true, name: "Message" } as const;
 const NARROW = { height: 900, width: 600 };
+const APPROVE = "💻 Approve from another device";
 
 interface Board {
   readonly first: string;
@@ -67,14 +68,17 @@ async function jumped(page: Page, query: string): Promise<void> {
   await page.keyboard.press("Enter");
 }
 
-test("the login page focuses its Token field, and logging in lands focus on the Inbox's heading", async ({ page }) => {
+test("the login page focuses Approve from another device, and logging in lands focus on the Inbox's heading", async ({
+  page,
+}) => {
   const { reader } = await boardOf(unique("browser-land-login"));
   await page.goto("/");
 
-  await expect(page.getByLabel("Token", { exact: true })).toBeFocused();
+  await expect(inPane(page).getByRole("button", { exact: true, name: APPROVE })).toBeFocused();
 
-  await page.keyboard.type(reader.token);
   await page.keyboard.press("Enter");
+  const code = await inPane(page).getByLabel("Code", { exact: true }).textContent();
+  await reader.client.approveLogin(code ?? "");
 
   await expect(heading(page)).toHaveText("Inbox");
   await expect(heading(page)).toBeFocused();

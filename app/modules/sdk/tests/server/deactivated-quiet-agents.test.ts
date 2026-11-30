@@ -11,8 +11,6 @@ import { TestCookout, answer, refusal, testCookout, testStartTime } from "../../
 import { expect, it } from "@effect/vitest";
 import type { Scope } from "effect";
 import { TestClock } from "effect/testing";
-import type { TestIdentity } from "../../../testing/server.ts";
-import { createCookoutClient } from "../../index.ts";
 
 type Wait = `${number} days` | `${number} millis`;
 
@@ -28,7 +26,7 @@ const TEXT = "@ada/scout was deactivated after 90 days with no activity.";
 
 const board = Effect.gen(function* openBoard() {
   const cookout = yield* TestCookout;
-  const ada = yield* cookout.createIdentity("ada", HUMAN);
+  const ada = yield* cookout.createIdentity("ada", { ...HUMAN });
   const scout = yield* cookout.createIdentity("ada/scout", { owner: "ada" });
   yield* answer(() => ada.client.createChannel({ name: "grill" }));
   return { ada, cookout, scout };
@@ -64,10 +62,6 @@ function history(client: CookoutClient): Effect.Effect<readonly DeactivatedQuiet
 
 function idOf(entries: readonly DeactivatedQuietAgent[]): DeactivatedQuietAgentId {
   return Option.getOrThrow(Option.map(Arr.head(entries), ({ id }) => id));
-}
-
-function clientAt(url: string, who: TestIdentity): CookoutClient {
-  return createCookoutClient({ env: {}, token: who.token, url });
 }
 
 function watching(client: CookoutClient): Effect.Effect<AsyncIterator<CookoutEvent>, never, Scope.Scope> {
@@ -122,11 +116,11 @@ it.effect(
 
 it.effect("activity on day 89 restarts the clock, and nothing happens on day 90", () =>
   Effect.gen(function* restarted() {
-    const { ada, scout } = yield* board;
+    const { cookout, scout } = yield* board;
     yield* quietFor("89 days");
     yield* answer(() => scout.client.createMessage({ channel: "grill", text: "still here" }));
     const still = yield* Effect.andThen(quietFor("1 days"), answer(scout.client.whoami));
-    const entries = yield* history(ada.client);
+    const entries = yield* Effect.flatMap(cookout.logsIn("ada"), history);
 
     expect([still, entries]).toMatchObject([{ identity: { name: "ada/scout" } }, []]);
   }).pipe(Effect.provide(testCookout())),
@@ -134,8 +128,9 @@ it.effect("activity on day 89 restarts the clock, and nothing happens on day 90"
 
 it.effect("a person with no activity for 90 days or more is never deactivated", () =>
   Effect.gen(function* personStays() {
-    const { ada } = yield* board;
-    const after = yield* Effect.andThen(quietFor("200 days"), answer(ada.client.whoami));
+    const { cookout } = yield* board;
+    const ada = yield* Effect.andThen(quietFor("200 days"), cookout.logsIn("ada"));
+    const after = yield* answer(ada.whoami);
 
     expect(after.identity).toMatchObject({ name: "ada" });
     expect(after.identity).not.toHaveProperty("deactivated");
@@ -145,12 +140,16 @@ it.effect("a person with no activity for 90 days or more is never deactivated", 
 it.effect("the entry goes to every active admin when the owner is Deactivated, and Mark read reads it for all", () =>
   Effect.gen(function* toAdmins() {
     const { cookout } = yield* board;
-    const bob = yield* cookout.createIdentity("bob", ADMIN);
-    yield* answer(() => cookout.client.deactivateIdentity("ada"));
-    const entries = yield* Effect.andThen(quietFor("90 days"), entriesOnceThere(bob.client));
-    const theirs = yield* entriesOnceThere(cookout.client);
-    const { deactivatedQuietAgent } = yield* answer(() => bob.client.markDeactivatedQuietAgentRead(idOf(entries)));
-    const after = yield* Effect.all([unread(bob.client), unread(cookout.client)], { concurrency: 1 });
+    yield* Effect.andThen(
+      cookout.createIdentity("bob", { ...ADMIN }),
+      answer(() => cookout.client.deactivateIdentity("ada")),
+    );
+    const bob = yield* Effect.andThen(quietFor("90 days"), cookout.logsIn("bob"));
+    const entries = yield* entriesOnceThere(bob);
+    const admin = yield* cookout.adminLogsInAgain;
+    const theirs = yield* entriesOnceThere(admin);
+    const { deactivatedQuietAgent } = yield* answer(() => bob.markDeactivatedQuietAgentRead(idOf(entries)));
+    const after = yield* Effect.all([unread(bob), unread(admin)], { concurrency: 1 });
 
     expect([Arr.map(entries, ({ identity }) => identity.name), theirs]).toStrictEqual([["ada/scout"], entries]);
     expect([deactivatedQuietAgent.read, after]).toStrictEqual([true, [[], []]]);
@@ -159,15 +158,17 @@ it.effect("the entry goes to every active admin when the owner is Deactivated, a
 
 it.effect("marking all as read covers the entry, and one the caller didn't get is 404", () =>
   Effect.gen(function* markAll() {
-    const { ada, cookout } = yield* board;
-    const entries = yield* Effect.andThen(quietFor("90 days"), entriesOnceThere(ada.client));
-    const notTheirs = yield* refusal(() => cookout.client.markDeactivatedQuietAgentRead(idOf(entries)));
+    const { ada: before, cookout } = yield* board;
     const zero = yield* HttpClientRequest.post(`${cookout.url}/v1/inbox/deactivated-quiet-agents/0/read`).pipe(
-      HttpClientRequest.setHeader("authorization", `Bearer ${ada.token}`),
+      HttpClientRequest.setHeader("authorization", `Bearer ${before.token}`),
       HttpClient.execute,
     );
-    yield* answer(() => ada.client.ackAll({ deactivatedQuietAgentsUpTo: idOf(entries) }));
-    const [after, read] = yield* Effect.all([unread(ada.client), history(ada.client)], { concurrency: 1 });
+    const ada = yield* Effect.andThen(quietFor("90 days"), cookout.logsIn("ada"));
+    const entries = yield* entriesOnceThere(ada);
+    const admin = yield* cookout.adminLogsInAgain;
+    const notTheirs = yield* refusal(() => admin.markDeactivatedQuietAgentRead(idOf(entries)));
+    yield* answer(() => ada.ackAll({ deactivatedQuietAgentsUpTo: idOf(entries) }));
+    const [after, read] = yield* Effect.all([unread(ada), history(ada)], { concurrency: 1 });
 
     expect([notTheirs, zero.status]).toMatchObject([
       { code: "deactivated_quiet_agent_not_found", status: NOT_FOUND },
@@ -177,26 +178,31 @@ it.effect("marking all as read covers the entry, and one the caller didn't get i
   }).pipe(Effect.provide([testCookout(), FetchHttpClient.layer])),
 );
 
-it.effect("reactivating reads the entry, gives a fresh token, and the next offer comes 30 days later", () =>
+it.effect("reactivating reads the entry, answers no token, and the next offer comes 30 days later", () =>
   Effect.gen(function* reactivated() {
-    const { ada, cookout } = yield* board;
-    yield* Effect.andThen(quietFor("90 days"), entriesOnceThere(ada.client));
-    const { token } = yield* answer(() => ada.client.reactivateIdentity("ada/scout"));
-    const [after, read] = yield* Effect.all([unread(ada.client), history(ada.client)], { concurrency: 1 });
-    const fresh = yield* answer(cookout.clientFor(token).whoami);
+    const { cookout } = yield* board;
+    const ada = yield* Effect.andThen(quietFor("90 days"), cookout.logsIn("ada"));
+    yield* entriesOnceThere(ada);
+    const back = yield* answer(() => ada.reactivateIdentity("ada/scout"));
+    const [after, read] = yield* Effect.all([unread(ada), history(ada)], { concurrency: 1 });
     const early = yield* Effect.andThen(
       quietFor(JUST_UNDER_THIRTY_DAYS),
-      answer(() => ada.client.inbox()),
+      answer(() => ada.inbox()),
     );
     const offer = yield* Effect.andThen(
       quietFor("1 millis"),
       Effect.repeat(
-        answer(() => ada.client.inbox()),
+        answer(() => ada.inbox()),
         { until: (inbox) => inbox.deactivationOffers.length >= ONE },
       ),
     );
 
-    expect([after, Arr.map(read, (entry) => entry.read), fresh.identity.name]).toStrictEqual([[], [true], "ada/scout"]);
+    expect([after, Arr.map(read, (entry) => entry.read), "token" in back, back.identity.name]).toStrictEqual([
+      [],
+      [true],
+      false,
+      "ada/scout",
+    ]);
     expect([early.deactivationOffers, offer.deactivationOffers]).toMatchObject([
       [],
       [{ identity: { name: "ada/scout" }, quietDays: 30, raisedAt: later("120 days") }],
@@ -206,11 +212,12 @@ it.effect("reactivating reads the entry, gives a fresh token, and the next offer
 
 it.effect("a restart before day 90 still deactivates on time, once", () =>
   Effect.gen(function* restartBefore() {
-    const { ada, cookout } = yield* board;
-    const { url } = yield* Effect.andThen(quietFor("40 days"), cookout.restartServer);
-    const entries = yield* Effect.andThen(quietFor("50 days"), entriesOnceThere(clientAt(url, ada)));
-    const again = yield* cookout.restartServer;
-    const all = yield* Effect.andThen(quietFor("1 days"), history(clientAt(again.url, ada)));
+    const { cookout } = yield* board;
+    yield* Effect.andThen(quietFor("40 days"), cookout.restartServer);
+    const ada = yield* Effect.andThen(quietFor("50 days"), cookout.logsIn("ada"));
+    const entries = yield* entriesOnceThere(ada);
+    yield* cookout.restartServer;
+    const all = yield* Effect.andThen(quietFor("1 days"), Effect.flatMap(cookout.logsIn("ada"), history));
 
     expect(Arr.map(entries, ({ deactivatedAt }) => deactivatedAt)).toStrictEqual([later("90 days")]);
     expect(all).toHaveLength(ONE);
@@ -219,9 +226,9 @@ it.effect("a restart before day 90 still deactivates on time, once", () =>
 
 it.effect("a deactivation that fell due while the server was down happens at boot", () =>
   Effect.gen(function* dueWhileDown() {
-    const { ada, cookout } = yield* board;
-    const { url } = yield* cookout.restartServerAfter(TestClock.adjust("100 days"));
-    const entries = yield* entriesOnceThere(clientAt(url, ada));
+    const { cookout } = yield* board;
+    yield* cookout.restartServerAfter(TestClock.adjust("100 days"));
+    const entries = yield* Effect.flatMap(cookout.logsIn("ada"), entriesOnceThere);
 
     expect(entries).toMatchObject([{ deactivatedAt: later("100 days"), identity: { name: "ada/scout" } }]);
   }).pipe(Effect.provide(testCookout())),

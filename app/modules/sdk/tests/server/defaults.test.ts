@@ -6,7 +6,7 @@ import { createCookoutClient } from "../../index.ts";
 it.effect("the SDK defaults its URL and token to COOKOUT_URL and COOKOUT_TOKEN", () =>
   Effect.gen(function* envDefaults() {
     const cookout = yield* TestCookout;
-    const client = createCookoutClient({ env: { COOKOUT_TOKEN: cookout.adminToken, COOKOUT_URL: cookout.url } });
+    const client = createCookoutClient({ env: { COOKOUT_TOKEN: cookout.adminSession, COOKOUT_URL: cookout.url } });
     const whoami = yield* answer(client.whoami);
 
     expect(whoami.identity).toMatchObject({ name: "admin" });
@@ -21,7 +21,7 @@ it.effect("in a browser, with no process, the SDK reads no environment and uses 
         vi.stubGlobal("process", {});
         Reflect.deleteProperty(globalThis, "process");
       }),
-      () => Effect.sync(() => createCookoutClient({ token: cookout.adminToken, url: cookout.url })),
+      () => Effect.sync(() => createCookoutClient({ token: cookout.adminSession, url: cookout.url })),
       () => Effect.sync(() => vi.unstubAllGlobals()),
     );
     const whoami = yield* answer(client.whoami);
@@ -45,9 +45,9 @@ it.effect(
   () =>
     Effect.gen(function* sessionDefault() {
       const cookout = yield* TestCookout;
-      const bot = yield* cookout.createIdentity("release-bot");
+      const aide = yield* cookout.createIdentity("release-bot");
       const other = yield* cookout.createIdentity("other");
-      const { agentSessionToken } = yield* answer(() => bot.client.join({ as: "release-bot" }));
+      const { agentSessionToken } = yield* answer(() => aide.client.join({ as: "release-bot" }));
       const fromSession = createCookoutClient({
         env: { COOKOUT_SESSION: agentSessionToken, COOKOUT_URL: cookout.url },
       });
@@ -65,9 +65,9 @@ it.effect(
   () =>
     Effect.gen(function* sessionInHarness() {
       const cookout = yield* TestCookout;
-      const bot = yield* cookout.createIdentity("release-bot");
+      const aide = yield* cookout.createIdentity("release-bot");
       const other = yield* cookout.createIdentity("other");
-      const { agentSessionToken } = yield* answer(() => bot.client.join({ as: "release-bot" }));
+      const { agentSessionToken } = yield* answer(() => aide.client.join({ as: "release-bot" }));
       const harness = { CLAUDECODE: "1", COOKOUT_TOKEN: other.token, COOKOUT_URL: cookout.url };
       const fromSession = createCookoutClient({ env: { ...harness, COOKOUT_SESSION: agentSessionToken } });
       const fromToken = createCookoutClient({ env: harness });

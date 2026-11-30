@@ -16,7 +16,7 @@ interface ListParts extends Parts {
 }
 
 interface FeedParts extends ListParts {
-  readonly feed?: string;
+  readonly feed?: string | null;
   readonly more: boolean;
   readonly busy: boolean;
 }
@@ -24,6 +24,7 @@ interface FeedParts extends ListParts {
 interface ButtonParts extends Parts {
   readonly disabled?: boolean;
   readonly focused?: boolean;
+  readonly unavailable?: boolean;
   readonly onClick: () => void;
 }
 
@@ -31,6 +32,7 @@ interface FormParts extends Parts {
   readonly label: string;
   readonly field: string;
   readonly onSubmit: (value: string) => void;
+  readonly flush?: boolean;
 }
 
 interface FieldParts {
@@ -40,6 +42,7 @@ interface FieldParts {
 
 interface TextFieldParts extends FieldParts {
   readonly focused?: boolean;
+  readonly kind?: "secret" | "text";
 }
 
 interface DataAreaParts extends FieldParts {
@@ -160,7 +163,8 @@ interface PaneHeaderParts {
   readonly children?: ReactNode;
 }
 
-interface PressButtonParts extends Parts {
+interface BellToggleParts {
+  readonly label: string;
   readonly pressed: boolean;
   readonly disabled: boolean;
   readonly onClick: () => void;
@@ -176,6 +180,14 @@ interface ChoiceGroupParts {
   readonly choices: readonly ChoiceParts[];
   readonly value: string;
   readonly onChoose: (value: string) => void;
+}
+
+interface SwitchFieldParts {
+  readonly label: string;
+  readonly hint: string;
+  readonly value: string;
+  readonly on: boolean;
+  readonly onTurn: (value: string, on: boolean) => void;
 }
 
 interface AuthorParts extends AvatarParts {
@@ -196,12 +208,18 @@ interface MessageTimeParts {
   readonly receipt: string | null;
 }
 
+interface MessageBodyParts extends Parts {
+  readonly foldable: boolean;
+  readonly onUnfold: () => void;
+}
+
 interface MentionParts extends Parts {
   readonly mine: boolean;
+  readonly feeder?: boolean;
 }
 
 interface CallChipParts {
-  readonly command: string;
+  readonly webhookCommand: string;
   readonly label: string;
   readonly value: unknown;
 }
@@ -222,6 +240,7 @@ interface MessageHeaderParts {
   readonly note: string | null;
   readonly agent: boolean;
   readonly time: MessageTimeParts;
+  readonly closed: boolean;
 }
 
 interface ShownTimeParts {
@@ -250,6 +269,7 @@ export type {
   CallChipParts,
   ChannelStartParts,
   MentionParts,
+  MessageBodyParts,
   MessageTimeParts,
   MessageHeaderParts,
   ShownTimeParts,
@@ -258,8 +278,9 @@ export type {
   ChoiceGroupParts,
   NavLinkParts,
   PaneHeaderParts,
-  PressButtonParts,
+  BellToggleParts,
   PillParts,
+  SwitchFieldParts,
   SidebarParts,
   WorkspaceParts,
   DataAreaParts,

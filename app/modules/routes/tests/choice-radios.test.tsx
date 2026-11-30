@@ -23,7 +23,7 @@ it("the People kind filter and the Settings theme choice are radio groups, with 
   const closePeople = openAt({ client, hash: "#/people" });
   const kinds = await radiosIn("Kind");
   closePeople();
-  const closeSettings = openAt({ client, hash: "#/settings/theme" });
+  const closeSettings = openAt({ client, hash: "#/settings/appearance" });
   const themes = await radiosIn("Theme");
   closeSettings();
 
@@ -32,6 +32,7 @@ it("the People kind filter and the Settings theme choice are radio groups, with 
       ["all", true],
       ["human", false],
       ["agent", false],
+      ["mine", false],
     ],
     [
       ["system", true],

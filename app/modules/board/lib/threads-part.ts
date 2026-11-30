@@ -1,25 +1,23 @@
-import type { ChannelName, CookoutEvent, MessageId } from "../../sdk/index.ts";
+import type { ChannelName, MessageId } from "../../sdk/index.ts";
 import type { Held, Queues } from "./messages-held.ts";
 import type { ReplyRequest, ThreadOps, ThreadsClient } from "./thread-reads.ts";
-import type { MessagesHeld } from "./messages-table.ts";
+import type { CallRequest } from "./webhook-command-call.ts";
+import { LOADING } from "./message-states.ts";
 import { createThreadReaders } from "./thread-readers.ts";
 import { threadOps } from "./thread-reads.ts";
+import { threadWithoutDeleted } from "./message-deletions.ts";
 
 interface ThreadPlace {
   readonly channel: ChannelName;
   readonly id: MessageId;
 }
 
-interface ThreadReader {
-  readonly listener: () => void;
-  readonly acking: boolean;
-}
-
 interface Threads {
-  readonly show: (place: ThreadPlace, reader: ThreadReader) => () => void;
+  readonly show: (place: ThreadPlace, listener: () => void) => () => void;
   readonly reply: (place: ThreadPlace, request: ReplyRequest) => void;
+  readonly call: (place: ThreadPlace, request: CallRequest) => void;
+  readonly editCallData: (place: ThreadPlace, callData: string) => void;
   readonly ack: (place: ThreadPlace, id: MessageId) => void;
-  readonly heard: (before: MessagesHeld, event: CookoutEvent) => void;
   readonly back: () => void;
 }
 
@@ -68,7 +66,7 @@ function threadingOf(options: ThreadsOptions): Threading {
       const readers = createThreadReaders();
       const made = opened.get(key) ?? {
         key,
-        ops: threadOps({ ...options, ...place, acking: readers.ackingSinceAsked, key }),
+        ops: threadOps({ ...options, ...place, key }),
         readers,
       };
       opened.set(key, made);
@@ -78,30 +76,27 @@ function threadingOf(options: ThreadsOptions): Threading {
   };
 }
 
-function hearing({ enqueue, opened, options }: Threading): Threads["heard"] {
-  return (before, event) => {
-    if (event.type !== "message" || event.message.kind !== "reply") {
-      return;
-    }
-    const { id } = event.message;
-    const after = options.held.current();
-    const joined = [...opened.values()].filter(
-      (thread) => before.threads.get(thread.key) !== after.threads.get(thread.key) && thread.readers.acking(),
-    );
-    for (const thread of joined) {
-      enqueue(thread, async (ops) => {
-        await ops.ack(id);
-      });
-    }
-  };
+function withoutDeleted({ held }: ThreadsOptions, key: string): void {
+  const state = held.current();
+  const thread = state.threads.get(key) ?? LOADING;
+  if (thread.status !== "loaded") {
+    return;
+  }
+  const kept = threadWithoutDeleted(thread) ?? LOADING;
+  if (kept !== thread) {
+    held.put({ ...state, threads: new Map(state.threads).set(key, kept) });
+  }
 }
 
 function showing({ enqueue, openedAt, options }: Threading): Threads["show"] {
-  return (place, { acking, listener }) => {
+  return (place, listener) => {
     const thread = openedAt(place);
     const started = options.queues.started(queueKey(thread));
     const reopened = started && !thread.readers.any();
-    thread.readers.add(listener, acking);
+    if (reopened) {
+      withoutDeleted(options, thread.key);
+    }
+    thread.readers.add(listener);
     if (reopened || !started) {
       enqueue(thread, async (ops) => {
         await ops.reload();
@@ -131,7 +126,14 @@ function createThreads(options: ThreadsOptions): Threads {
         }
       }
     },
-    heard: hearing(threading),
+    call: (place, request) => {
+      enqueue(openedAt(place), async (ops) => {
+        await ops.call(request);
+      });
+    },
+    editCallData: (place, callData) => {
+      openedAt(place).ops.editCallData(callData);
+    },
     reply: (place, request) => {
       enqueue(openedAt(place), async (ops) => {
         await ops.reply(request);

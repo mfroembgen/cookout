@@ -1,4 +1,4 @@
-import { adminClient, agentShown, clientWith, newIdentity } from "./identities.ts";
+import { adminClient, agentShown, newIdentity } from "./identities.ts";
 import { expect, it } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { inDialog, inPane, inProfile } from "./regions.ts";
@@ -11,14 +11,14 @@ const ONE = 1;
 
 interface Crew {
   readonly human: CookoutClient;
-  readonly bot: CookoutClient;
+  readonly aide: CookoutClient;
 }
 
 async function crewOf(prefix: string): Promise<Crew> {
   const human = await newIdentity({ kind: "human", name: `${prefix}-human` });
-  const bot = await newIdentity({ kind: "agent", name: `${prefix}-bot`, owner: `${prefix}-human` });
+  const aide = await newIdentity({ kind: "agent", name: `${prefix}-bot`, owner: `${prefix}-human` });
   await human.client.setDisplayName(`${prefix}-bot`, "Release Bot");
-  return { bot: bot.client, human: human.client };
+  return { aide: aide.client, human: human.client };
 }
 
 function textsOf(elements: () => readonly HTMLElement[]): readonly string[] {
@@ -64,9 +64,9 @@ it("a deactivated author keeps their display name on their messages, marked (dea
 }, async () => {
   expect.hasAssertions();
 
-  const { bot } = await crewOf("web-off-author");
+  const { aide } = await crewOf("web-off-author");
   await adminClient().createChannel({ name: "web-off-author" });
-  await bot.createMessage({ channel: "web-off-author", text: "Deployed" });
+  await aide.createMessage({ channel: "web-off-author", text: "Deployed" });
   await adminClient().deactivateIdentity("web-off-author-bot");
   const { close } = await viewOpened({
     client: adminClient(),
@@ -125,7 +125,7 @@ it("people leaves deactivated identities out until Show deactivated is pressed",
   close();
 });
 
-it("an admin deactivates and reactivates from a profile, and the fresh token shows once", {
+it("an admin deactivates and reactivates a person from a profile, which shows no token but offers a login link", {
   timeout: 5000,
 }, async () => {
   expect.hasAssertions();
@@ -139,14 +139,14 @@ it("an admin deactivates and reactivates from a profile, and the fresh token sho
   await deactivateFromProfile("web-off-profile-human", answered);
   const { identities } = await adminClient().listIdentities({ include: "deactivated" });
   await reactivateFromProfile("web-off-profile-human", answered);
-  const token = await screen.findByLabelText("New Identity token");
-  const { identity } = await clientWith(token.textContent).whoami();
+  const linkButton = await inProfile().findEnabledButton("Send a login link");
 
   expect([
     identities.filter((each) => each.name.startsWith("web-off-profile")).map((each) => each.deactivated === true),
-    identity.name,
+    linkButton.textContent,
+    screen.queryByLabelText("New Identity token"),
     await profileHeading(),
-  ]).toStrictEqual([[false, true], "web-off-profile-human", "web-off-profile-human"]);
+  ]).toStrictEqual([[false, true], "Send a login link", null, "web-off-profile-human"]);
 
   close();
 });
@@ -154,7 +154,7 @@ it("an admin deactivates and reactivates from a profile, and the fresh token sho
 it("deactivating a person asks without mentioning their agents, which stay active", { timeout: 5000 }, async () => {
   expect.hasAssertions();
 
-  const { bot } = await crewOf("web-off-person");
+  const { aide } = await crewOf("web-off-person");
   const { answered, close } = await profileOpened({
     client: adminClient(),
     name: "web-off-person-human",
@@ -166,7 +166,7 @@ it("deactivating a person asks without mentioning their agents, which stay activ
   await waitFor(async () => {
     await expect(profileHeading()).resolves.toBe("web-off-person-human(deactivated)");
   });
-  const { identity } = await bot.whoami();
+  const { identity } = await aide.whoami();
 
   expect([asked.includes("agent"), identity.deactivated === true]).toStrictEqual([false, false]);
 

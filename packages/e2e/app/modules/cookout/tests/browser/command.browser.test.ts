@@ -23,7 +23,7 @@ test("a person sees a call to the example Webhook command and the handler's resu
     channel: channel.name,
     data: { branch: "main" },
   });
-  await cookout.logIn(token);
+  await cookout.logIn(identity.name);
   await page.goto(`${cookout.url}/#/channels/${channel.name}/threads/${String(threadId)}`);
 
   await expect(page.getByRole("article", { name: "Parent message" })).toContainText(identity.name);

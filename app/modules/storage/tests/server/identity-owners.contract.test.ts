@@ -13,7 +13,6 @@ const ONE_AT_A_TIME = { concurrency: 1 } as const;
 const hashA = tokenHash(Str.repeat(HASH_LENGTH)("a"));
 const hashB = tokenHash(Str.repeat(HASH_LENGTH)("b"));
 const hashC = tokenHash(Str.repeat(HASH_LENGTH)("c"));
-const hashD = tokenHash(Str.repeat(HASH_LENGTH)("d"));
 
 it.effect.each(storageLayers)(
   "storage contract ($adapter): an agent's owner must be an existing human, or nothing is stored",
@@ -47,18 +46,13 @@ it.effect.each(storageLayers)(
         (named) => storage.createIdentity(named, hashC),
         ONE_AT_A_TIME,
       );
-      const [found, byToken, rotated] = yield* Effect.all(
-        [
-          storage.findIdentityByName(nameOf("matt/helper")),
-          storage.findIdentityByTokenHash(hashB),
-          storage.replaceToken(nameOf("matt/helper"), hashD),
-        ],
+      const [found, byToken] = yield* Effect.all(
+        [storage.findIdentityByName(nameOf("matt/helper")), storage.findIdentityByTokenHash(hashB)],
         ONE_AT_A_TIME,
       );
 
       expect([owned, ...refused]).toStrictEqual(["created", "name_not_owned", "name_not_owned"]);
       expect(found).toStrictEqual(identity("matt/helper", { owner: "matt" }));
       expect(byToken).toStrictEqual({ identity: identity("matt/helper"), status: "active" });
-      expect(rotated).toStrictEqual({ identity: identity("matt/helper"), status: "replaced" });
     }),
 );

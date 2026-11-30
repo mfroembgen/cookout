@@ -1,17 +1,24 @@
 import type { AgentJoinApprovals, LoginApprovals, Session } from "../../board/index.ts";
-import type { BoardStore, BoardStoreClient, Live, Reading, Unread } from "./defaults.ts";
+import type { BoardStore, BoardStoreClient, ComposerOptions, Live, Reading, Unread } from "./defaults.ts";
+import type { DisplayToggles, Layout } from "../../layout/index.ts";
 import { adminClient, anonymousClient } from "./identities.ts";
-import { boardStoreFor, createKeymap, createUnread, readingFor, unreadFor } from "./defaults.ts";
+import {
+  boardStoreFor,
+  composerFor,
+  createKeymap,
+  createUnread,
+  readingFor,
+  settledCalls,
+  unreadFor,
+} from "./defaults.ts";
 import { cleanup, render } from "@testing-library/react";
 import { createAgentJoinApprovals, createLoginApprovals } from "../../board/index.ts";
+import { createDisplayToggles, createLayout } from "../../layout/index.ts";
 import { onTestFinished, vi } from "vitest";
 import type { Composer } from "../../composer/index.ts";
 import { CookoutApp } from "../index.tsx";
 import type { CookoutClient } from "../../sdk/index.ts";
-import type { Layout } from "../../layout/index.ts";
 import type { Search } from "../../search/web.ts";
-import { createComposer } from "../../composer/index.ts";
-import { createLayout } from "../../layout/index.ts";
 import { createSearch } from "../../search/web.ts";
 
 type AppClient = BoardStoreClient &
@@ -33,7 +40,6 @@ type AppClient = BoardStoreClient &
     | "listAgentSessions"
     | "reactivateIdentity"
     | "revokeAgentSession"
-    | "rotateToken"
     | "transferAgent"
     | "listIdentities"
     | "readPositions"
@@ -50,6 +56,7 @@ type AppClient = BoardStoreClient &
 interface BoardOpening {
   readonly hash: string;
   readonly composer?: Composer;
+  readonly storage?: ComposerOptions["storage"] | undefined;
   readonly layout?: Layout;
   readonly live?: Live;
   readonly loginApprovals?: LoginApprovals;
@@ -72,6 +79,7 @@ interface Opening {
   readonly session?: Session;
   readonly live?: Live;
   readonly reading?: Reading;
+  readonly storage?: ComposerOptions["storage"];
 }
 
 function anonymousLoginRequests(): Pick<CookoutClient, "approveLogin" | "getLoginRequest"> {
@@ -87,11 +95,18 @@ function anonymousLoginRequests(): Pick<CookoutClient, "approveLogin" | "getLogi
   };
 }
 
-function anonymousAgentJoinRequests(): Pick<CookoutClient, "approveAgentJoin" | "getAgentJoinRequest"> {
+function anonymousAgentJoinRequests(): Pick<
+  CookoutClient,
+  "approveAgentJoin" | "denyAgentJoin" | "getAgentJoinRequest"
+> {
   return {
     approveAgentJoin: async (userCode, approval) => {
       const approved = await anonymousClient().approveAgentJoin(userCode, approval);
       return approved;
+    },
+    denyAgentJoin: async (userCode) => {
+      const denied = await anonymousClient().denyAgentJoin(userCode);
+      return denied;
     },
     getAgentJoinRequest: async (userCode) => {
       const found = await anonymousClient().getAgentJoinRequest(userCode);
@@ -132,6 +147,10 @@ function searchFor(boardStore: BoardStore, { searchLimit }: Pick<Opening, "searc
   });
 }
 
+function browserDisplayToggles(): DisplayToggles {
+  return createDisplayToggles({ root: globalThis.document.documentElement, storage: globalThis.localStorage });
+}
+
 export function browserLayout(): Layout {
   return createLayout({ root: globalThis.document.documentElement, storage: globalThis.localStorage });
 }
@@ -140,16 +159,20 @@ export function openBoard(opening: BoardOpening): () => void {
   scrollingStubbed();
   globalThis.location.hash = opening.hash;
   const boardStore = boardStoreFor({ boardStore: opening.boardStore, client: adminClient(), live: opening.live });
-  const composer = opening.composer ?? createComposer({ boardStore });
+  const composer = composerFor({ boardStore, composer: opening.composer, storage: opening.storage });
   const unread = unreadFor({ boardStore, unread: opening.unread });
   const layout = opening.layout ?? browserLayout();
   const { agentJoinApprovals, loginApprovals } = approvalsOf(opening);
-  onTestFinished(cleanup);
+  onTestFinished(async () => {
+    await settledCalls();
+    cleanup();
+  });
   return render(
     <CookoutApp
       agentJoinApprovals={agentJoinApprovals}
       boardStore={boardStore}
       composer={composer}
+      displayToggles={browserDisplayToggles()}
       keymap={createKeymap({ platform: globalThis.navigator.platform })}
       layout={layout}
       loginApprovals={loginApprovals}
@@ -173,6 +196,7 @@ export function openAt(opening: Opening): () => void {
     reading: readingFor(opening.reading),
     search: searchFor(boardStore, opening),
     session,
+    storage: opening.storage,
     unread: createUnread({ boardStore }),
   });
 }

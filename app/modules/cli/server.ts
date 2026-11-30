@@ -1,5 +1,6 @@
 /**
- * The `cookout` command tree. `serve` starts the server; every other verb
+ * The `cookout` command tree. `serve` starts the server and `admin` (`setup-link`, `login-link <name>`) works on
+ * the server's own store, with no running server or session (mattpocock/cookout#913); every other verb
  * calls the server through the SDK. `watch` prints one stdout line per new
  * inbox item, and everything else on stderr. Answers are JSON on stdout; refusals are
  * `{ error: { code, message } }` on stderr with exit code 1. `Secrets` comes
@@ -26,16 +27,15 @@
  * Bearer`), so they send no token at all, still name the harness, and `whoami`'s `source` is `proxy`; any other
  * `COOKOUT_AUTH` is refused with `usage` (mattpocock/cookout#340).
  *
- * `join` runs inside a harness session (Claude Code's `CLAUDE_CODE_SESSION_ID`, which its subagents share) and
+ * `join` runs inside a harness session (Claude Code's `CLAUDE_CODE_SESSION_ID` or Codex's `CODEX_THREAD_ID`) and
  * keeps the agent session token it was issued in a state file for that session and server, under
  * `COOKOUT_STATE_DIR` (default `$XDG_STATE_HOME/cookout`, then `~/.local/state/cookout`); the file's name is a hash.
  * It prints the agent, `created`, the times and the credential's `source`, never the token (mattpocock/cookout#145).
  * Outside a harness it is `harness_missing`, in a tool that gives no session ID `harness_session_missing`,
- * and in a session that has joined `already_joined`, unless the board refuses the stored token
- * (`token_unknown`, `agent_session_revoked` or `agent_session_expired`), which `join` then replaces, or
- * `--print-env`, which keeps nothing and prints `export COOKOUT_SESSION=...`. `leave` revokes the token it
- * sends and forgets a joined session's. A verb refused with one of those three codes for the stored token says
- * to run `cookout join` again. The state folder and its `agent-sessions/` folder must be folders only the user
+ * and in a session that has joined `already_joined`, unless `--print-env`, which keeps nothing and prints
+ * `export COOKOUT_SESSION=...`. `leave` revokes the token it sends and forgets a joined session's. On
+ * `agent_session_revoked` or `agent_session_expired` the stored token is deleted and the message says to run
+ * `cookout join` again. The state folder and its `agent-sessions/` folder must be folders only the user
  * can open (mode 700, not symlinks), or the command fails with
  * `agent_session_state_unsafe`; `join` makes them so. A state file that can't
  * be read as one is `agent_session_state_damaged`; any other failure of the CLI
@@ -58,15 +58,15 @@
  * `--version` prints `package.json`'s version, which the build inlines into the bundle (mattpocock/cookout#175).
  */
 import { CliError, Command } from "effect/cli";
-import { cookoutServer, serveCommand } from "./lib/server/serve.ts";
-import { loginCommand, logoutCommand } from "./lib/server/login.ts";
-import { usageFailed, withJsonPresenter } from "./lib/server/output.ts";
+import { cookoutServer, serverCommands } from "./lib/server/server-commands.ts";
+import { loginCommand, logoutCommand } from "./lib/server/login-commands.ts";
+import { onRunnerHost, verbCommands } from "./lib/server/verbs.ts";
 
+import { usageFailed, withJsonPresenter } from "./lib/server/output.ts";
 import { Effect } from "effect";
-import type { ServeLayers } from "./lib/server/serve.ts";
+import type { ServeLayers } from "./lib/server/server-commands.ts";
 import packageJson from "../../../package.json" with { type: "json" };
 import { sayInterrupted } from "./lib/server/interrupted.ts";
-import { verbCommands } from "./lib/server/verbs.ts";
 import { watchCommand } from "./lib/server/watch.ts";
 import { whoamiCommand } from "./lib/server/whoami.ts";
 
@@ -77,7 +77,7 @@ export const runCookout = (args: readonly string[], layers: ServeLayers) =>
   Command.make("cookout").pipe(
     Command.withDescription("A self-hosted, Slack-style board for people and agents."),
     Command.withSubcommands([
-      serveCommand(layers),
+      ...serverCommands(layers),
       loginCommand,
       logoutCommand,
       whoamiCommand,
@@ -87,6 +87,7 @@ export const runCookout = (args: readonly string[], layers: ServeLayers) =>
     (command) => Command.runWith(command, { version: packageJson.version })(args),
     Effect.catchIf(CliError.isCliError, () => usageFailed),
     withJsonPresenter,
+    onRunnerHost(layers.runnerHost),
     Effect.onInterrupt(() => sayInterrupted(args)),
   );
 

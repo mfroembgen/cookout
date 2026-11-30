@@ -1,18 +1,15 @@
 import type { AgentSessionResponse, JoinRequest, LeaveResponse } from "../../../agent-sessions/index.ts";
 import type { AgentSessionState, AgentSessionStateFile, AgentSessionStateNeeds } from "./agent-session-state.ts";
-import type {
-  CallFailure,
-  ClientWithAgentSessionState,
-  CredentialSource,
-  JoinPlace,
-  JoinedSession,
-} from "./adapters/sdk.ts";
-import { Console, Effect, Function, Option } from "effect";
+import { Array as Arr, Console, Effect, Function, Option } from "effect";
+import type { CallFailure, ClientWithAgentSessionState, CredentialSource, JoinPlace } from "./adapters/sdk.ts";
+import type { Registration, Wake } from "./registrations.ts";
 import { answered, refused } from "./output.ts";
 import { callClient, joinPlace, withClient } from "./adapters/sdk.ts";
 import { joinByBrowser, joinByCode } from "./agent-join.ts";
+import { register, wakeOf } from "./registrations.ts";
 import type { CommandFailed } from "./output.ts";
 import type { IdentityName } from "../../../identities/index.ts";
+import { isAgentSessionEnded } from "./adapters/ended.ts";
 
 interface JoinFlags {
   readonly as: IdentityName;
@@ -22,9 +19,15 @@ interface JoinFlags {
   readonly sessionUrl: Option.Option<string>;
 }
 
+interface WakeAsk {
+  readonly asked: boolean;
+  readonly command: readonly string[];
+}
+
 interface JoinOptions extends Omit<JoinFlags, "as"> {
   readonly as: Option.Option<IdentityName>;
   readonly code: Option.Option<string>;
+  readonly wake: WakeAsk;
 }
 
 interface Issued {
@@ -37,10 +40,12 @@ interface Joining {
   readonly issue: (at: JoinPlace) => Effect.Effect<Issued, CallFailure, AgentSessionStateNeeds>;
 }
 
-type JoinAnswer = Omit<AgentSessionResponse, "agentSessionToken"> & { readonly source: CredentialSource };
+interface JoinAnswer extends Omit<AgentSessionResponse, "agentSessionToken"> {
+  readonly registration?: Registration;
+  readonly source: CredentialSource;
+}
 
 const NOTHING = {};
-
 const asMissing: CallFailure = {
   code: "usage",
   message: "`cookout join` needs --as <name>: an agent you own, or the token's own agent.",
@@ -116,20 +121,14 @@ function joinRequest({ as, displayName, force, idleExpiry, sessionUrl }: JoinFla
 
 function issueWithCredential(
   flags: JoinFlags,
-  at: JoinPlace,
+  { withJoinClient }: JoinPlace,
 ): Effect.Effect<Issued, CallFailure, AgentSessionStateNeeds> {
-  return at
-    .withJoinClient((opened) =>
-      Effect.map(callClient((client) => client.join(joinRequest(flags)))(opened), (issued) => ({
-        issued,
-        source: opened.source,
-      })),
-    )
-    .pipe(Effect.mapError(asUsage));
-}
-
-function isLoginMissing(failure: CallFailure): boolean {
-  return failure.code === "login_missing";
+  return withJoinClient((opened) =>
+    Effect.map(callClient((client) => client.join(joinRequest(flags)))(opened), (issued) => ({
+      issued,
+      source: opened.source,
+    })),
+  ).pipe(Effect.mapError(asUsage));
 }
 
 function issue(flags: JoinFlags, at: JoinPlace): Effect.Effect<Issued, CallFailure, AgentSessionStateNeeds> {
@@ -137,7 +136,9 @@ function issue(flags: JoinFlags, at: JoinPlace): Effect.Effect<Issued, CallFailu
     joinByBrowser({ as: flags.as, idleExpiry: flags.idleExpiry, sessionUrl: flags.sessionUrl, url: at.url }),
     (issued) => ({ issued, source: "agent-join-request" as const }),
   );
-  return issueWithCredential(flags, at).pipe(Effect.catchIf(isLoginMissing, Function.constant(byBrowser)));
+  return issueWithCredential(flags, at).pipe(
+    Effect.catchIf((failure) => failure.code === "login_missing", Function.constant(byBrowser)),
+  );
 }
 
 function joinedBy(source: CredentialSource): Pick<AgentSessionState, "joinedBy"> {
@@ -161,12 +162,42 @@ function issueAndKeep(
       issued: { agentSessionToken, ...answer },
       source,
     } = yield* joining.issue(at);
+    yield* Option.match(stored, {
+      onNone: () => file.forgetRegistration,
+      onSome: (state) => file.forget(state.agentSessionToken),
+    });
     yield* file.write({ ...answer, agentSessionToken, ...joinedBy(source), url: at.url });
     return { ...answer, source };
   });
 }
 
-function joinIn(at: JoinPlace, joining: Joining): Effect.Effect<JoinAnswer, CallFailure, AgentSessionStateNeeds> {
+const wakeUsage: CallFailure = {
+  code: "usage",
+  message:
+    "Give a wake command only with --wake, after --: cookout join --as <name> --wake -- " +
+    "<wake command…>. --print-env keeps nothing to register.",
+};
+
+function nothingAsked({ asked, command }: WakeAsk): boolean {
+  return !asked && Arr.isReadonlyArrayEmpty(command);
+}
+
+function wakeCommandOf(ask: WakeAsk): Effect.Effect<Option.Option<Wake>, CallFailure> {
+  const { asked, command } = ask;
+  if (nothingAsked(ask)) {
+    return Effect.succeedNone;
+  }
+  if (asked && Arr.isReadonlyArrayNonEmpty(command)) {
+    return Effect.asSome(wakeOf(command));
+  }
+  return Effect.fail(wakeUsage);
+}
+
+function joinIn(
+  at: JoinPlace,
+  joining: Joining,
+  wake: Option.Option<Wake>,
+): Effect.Effect<JoinAnswer, CallFailure, AgentSessionStateNeeds> {
   const { file, place } = at;
   const { harness = "" } = place;
   if (harness === "") {
@@ -175,7 +206,15 @@ function joinIn(at: JoinPlace, joining: Joining): Effect.Effect<JoinAnswer, Call
   if (Option.isNone(file)) {
     return Effect.fail(noSessionId(harness, joining.command));
   }
-  return issueAndKeep(joining, at, file.value);
+  const session = file.value;
+  return Effect.gen(function* joinAndKeepRegistration() {
+    const answer = yield* issueAndKeep(joining, at, session);
+    if (Option.isNone(wake)) {
+      return answer;
+    }
+    const registration = yield* register({ file: session, place, wake: wake.value });
+    return { ...answer, registration };
+  });
 }
 
 function byCode(code: string, { idleExpiry, sessionUrl }: Pick<JoinFlags, "idleExpiry" | "sessionUrl">): Joining {
@@ -212,27 +251,25 @@ function joiningOf({ as, code, ...flags }: JoinOptions): Effect.Effect<Joining, 
   });
 }
 
-function forgetIfStillHeld({ file, state }: JoinedSession): Effect.Effect<void, CallFailure> {
-  return Effect.gen(function* forgetRevokedToken() {
-    const stored = yield* file.read;
-    if (Option.exists(stored, ({ agentSessionToken }) => agentSessionToken === state.agentSessionToken)) {
-      yield* file.remove;
-    }
-  });
-}
-
 function leaveAndForget(opened: ClientWithAgentSessionState): Effect.Effect<LeaveResponse, CallFailure> {
-  return Effect.gen(function* leaveAgentSession() {
-    const left = yield* callClient((client) => client.leave())(opened);
-    if (Option.isSome(opened.joined)) {
-      yield* forgetIfStillHeld(opened.joined.value);
-    }
+  const left = callClient((client) => client.leave())(opened);
+  if (Option.isNone(opened.joined)) {
     return left;
-  });
+  }
+  const { file, state } = opened.joined.value;
+  return left.pipe(
+    Effect.catchIf(isAgentSessionEnded, () => Effect.succeed<LeaveResponse>({ revoked: true })),
+    Effect.tap(() => file.forget(state.agentSessionToken)),
+  );
 }
 
 function join(options: JoinOptions): Effect.Effect<JoinAnswer, CallFailure, AgentSessionStateNeeds> {
-  return Effect.flatMap(joiningOf(options), (joining) => Effect.flatMap(joinPlace, (at) => joinIn(at, joining)));
+  return Effect.gen(function* joinAndRegister() {
+    const wake = yield* wakeCommandOf(options.wake);
+    const joining = yield* joiningOf(options);
+    const place = yield* joinPlace;
+    return yield* joinIn(place, joining, wake);
+  });
 }
 
 function joinForEnvironment(options: JoinOptions): Effect.Effect<Issued, CallFailure, AgentSessionStateNeeds> {
@@ -248,7 +285,11 @@ function joinCommandRun({
   ...options
 }: JoinOptions & { readonly printEnv: boolean }): Effect.Effect<void, CommandFailed, AgentSessionStateNeeds> {
   if (printEnv) {
-    return Effect.matchEffect(joinForEnvironment(options), { onFailure: refused, onSuccess: printExport });
+    const forEnvironment = Effect.andThen(
+      Effect.filterOrFail(wakeCommandOf(options.wake), Option.isNone, () => wakeUsage),
+      joinForEnvironment(options),
+    );
+    return Effect.matchEffect(forEnvironment, { onFailure: refused, onSuccess: printExport });
   }
   return answered(join(options));
 }

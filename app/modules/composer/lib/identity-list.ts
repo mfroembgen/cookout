@@ -1,5 +1,7 @@
 import type { BoardStore, IdentityCalls } from "../../board/index.ts";
-import type { Identity } from "../../sdk/index.ts";
+import type { ChannelName, Identity, IdentityName } from "../../sdk/index.ts";
+import { channelNamesOf } from "./channel-names.ts";
+import { channelPosters } from "./channel-posters.ts";
 import { identityList } from "../../board/index.ts";
 
 type IdentityStore = Pick<
@@ -9,17 +11,19 @@ type IdentityStore = Pick<
 
 interface IdentityList {
   readonly identities: () => readonly Identity[];
+  readonly channels: () => readonly ChannelName[];
   readonly show: () => () => void;
   readonly onChange: (refresh: () => void) => void;
   readonly refresh: () => void;
   readonly calls: IdentityCalls;
   readonly store: IdentityStore;
+  readonly posters: (channel: string) => readonly IdentityName[];
 }
 
 function createIdentityList(boardStore: IdentityStore): IdentityList {
   const refreshes = new Set<() => void>();
   let seen: readonly Identity[] | null = null;
-  let watchingCommands = false;
+  let watchingWebhookCommands = false;
 
   function identities(): readonly Identity[] {
     return identityList(boardStore.snapshot());
@@ -41,15 +45,19 @@ function createIdentityList(boardStore: IdentityStore): IdentityList {
 
   return {
     calls: boardStore.identityCalls,
+    channels: () => channelNamesOf(boardStore.snapshot()),
     identities,
     onChange: (each) => {
       refreshes.add(each);
     },
+    posters: (channel) => channelPosters({ channel, store: boardStore }),
     refresh,
     show: () => {
-      if (!watchingCommands) {
-        watchingCommands = true;
-        boardStore.subscribeShowing("commands")(refresh);
+      if (!watchingWebhookCommands) {
+        watchingWebhookCommands = true;
+        boardStore.subscribeShowing("webhookCommands")(refresh);
+        boardStore.subscribeShowing("channels")(refresh);
+        boardStore.subscribeShowing("subscriptions")(refresh);
       }
       return boardStore.subscribeShowing("identities")(() => {
         checked();

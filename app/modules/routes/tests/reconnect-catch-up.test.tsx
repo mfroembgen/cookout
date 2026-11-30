@@ -4,6 +4,7 @@ import { expect, it } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import type { Cuttable } from "./cuttable.ts";
 import { alertSaying } from "./alerts.ts";
+import { answering } from "./answering.ts";
 import { cuttable } from "./cuttable.ts";
 import { inSidebar } from "./regions.ts";
 import { messagesIn } from "./messages.ts";
@@ -152,13 +153,16 @@ it("every message posted while the live link was down shows once it is back, tho
   expect.hasAssertions();
 
   const { poster, reader } = await reading("web-catch-up-pages");
-  const report = opened({ client: reader, hash: "#/channels/web-catch-up-pages", pageSize: 1 });
+  const { answered, client } = answering(reader);
+  const report = opened({ client, hash: "#/channels/web-catch-up-pages", pageSize: 1 });
+  await answered("ack");
   await screen.findByText("Deploy at noon?");
 
   await whileDown(report, async () => {
     await poster.createMessage({ channel: "web-catch-up-pages", text: "Or at one?" });
     await poster.createMessage({ channel: "web-catch-up-pages", text: "Or at two?" });
   });
+  await answered("ack");
   await screen.findByText("Or at two?");
 
   await expect(messagesIn("Messages")).resolves.toStrictEqual([
@@ -186,10 +190,10 @@ it("an open channel and thread that can no longer be read once the live link is 
   });
   await within(await screen.findByRole("complementary", { name: "Thread" })).findByText("Deploy at noon?");
 
-  await whileDown(report, reader.rotateToken);
+  await whileDown(report, reader.revokeCredential);
   await Promise.all([
-    alertSaying("Couldn't mark the channel read (token_revoked)"),
-    alertSaying("Couldn't mark the thread read (token_revoked)"),
+    alertSaying("Couldn't mark the channel read (token_unknown)"),
+    alertSaying("Couldn't mark the thread read (token_unknown)"),
   ]);
 
   await expect(messagesIn("Messages")).resolves.toStrictEqual(["adminDeploy at noon?"]);

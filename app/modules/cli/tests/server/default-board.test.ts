@@ -4,6 +4,7 @@ import type { Layer, Scope } from "effect";
 import {
   TestCookout,
   answer,
+  cliLogIn,
   commandLineServices,
   runCookout,
   runCookoutWhile,
@@ -36,13 +37,12 @@ function typedOnTerminal(text: string): Layer.Layer<Stdio.Stdio> {
   return Stdio.layerTest({ stdin: Stream.make(encoder.encode(text)), stdinIsTerminal: Effect.succeed(true) });
 }
 
-function logIn(env: Env, token: string, ...args: readonly string[]): Effect.Effect<CliResult, never, CommandLineNeeds> {
-  const stdin = Stdio.layerTest({ stdin: Stream.make(encoder.encode(`${token}\n`)) });
-  return runCookout({ args: ["login", "--token", ...args], env }).pipe(Effect.provide(stdin));
-}
-
-function logInTyping(env: Env, token: string, typed: string): Effect.Effect<CliResult, never, CommandLineNeeds> {
-  return runCookout({ args: ["login", "--token"], env }).pipe(Effect.provide(typedOnTerminal(`${typed}\n${token}\n`)));
+function logIn(
+  env: Env,
+  ada: TestIdentity,
+  ...args: readonly string[]
+): Effect.Effect<CliResult, never, CommandLineNeeds | Scope.Scope> {
+  return cliLogIn({ approver: ada, args, env });
 }
 
 function logInByBrowserTypingNothing(env: Env): Effect.Effect<CliResult, never, CommandLineNeeds> {
@@ -83,7 +83,7 @@ it.effect("login --url makes that board this machine's default, so later command
     yield* answer(() => ada.client.createChannel({ name: "grill" }));
 
     const results = yield* Effect.all(
-      [logIn(env, ada.token, "--url", cookout.url), run(env, "whoami"), run(env, "message", "post", "grill", "hi")],
+      [logIn(env, ada, "--url", cookout.url), run(env, "whoami"), run(env, "message", "post", "grill", "hi")],
       ONE_AT_A_TIME,
     );
 
@@ -92,18 +92,6 @@ it.effect("login --url makes that board this machine's default, so later command
       { exitCode: 0, stdoutJson: { source: "login", summary: `ada (login) at ${cookout.url}`, url: cookout.url } },
       { exitCode: 0, stdoutJson: { message: { author: { name: "ada" } } } },
     ]);
-  }).pipe(Effect.provide([testCookout(), commandLineServices])),
-);
-
-it.effect("with no --url and no COOKOUT_URL, login asks for the board's URL on a terminal", () =>
-  Effect.gen(function* askedForUrl() {
-    const { ada, cookout, env } = yield* setUp;
-
-    const login = yield* logInTyping(env, ada.token, cookout.url);
-    const whoami = yield* run(env, "whoami");
-
-    expect(login).toMatchObject({ exitCode: 0, stdoutJson: { url: cookout.url } });
-    expect(whoami).toMatchObject({ exitCode: 0, stdoutJson: { source: "login", url: cookout.url } });
   }).pipe(Effect.provide([testCookout(), commandLineServices])),
 );
 
@@ -125,13 +113,12 @@ it.effect("with no URL given and no terminal to ask on, or nothing typed, login 
     const fs = yield* FileSystem.FileSystem;
 
     const results = yield* Effect.all(
-      [logIn(env, ada.token), logInTyping(env, ada.token, "  "), run(env, "login"), logInByBrowserTypingNothing(env)],
+      [logIn(env, ada), run(env, "login"), logInByBrowserTypingNothing(env)],
       ONE_AT_A_TIME,
     );
     const stored = yield* Effect.orDie(fs.exists(file));
 
     expect(results).toMatchObject([
-      { exitCode: 1, stderrJson: { error: { code: "usage" } } },
       { exitCode: 1, stderrJson: { error: { code: "usage" } } },
       { exitCode: 1, stderrJson: { error: { code: "usage" } } },
       { exitCode: 1, stderrJson: { error: { code: "usage" } } },
@@ -150,8 +137,8 @@ it.effect(
 
       const results = yield* Effect.all(
         [
-          logIn(env, ada.token, "--url", NOTHING_LISTENS),
-          logIn(env, ada.token, "--url", notCookout),
+          logIn(env, ada, "--url", NOTHING_LISTENS),
+          logIn(env, ada, "--url", notCookout),
           run(env, "login", "--url", notCookout),
         ],
         ONE_AT_A_TIME,
@@ -171,7 +158,7 @@ it.effect("a bare host such as 127.0.0.1:1 means https://", () =>
   Effect.gen(function* bareHost() {
     const { ada, env } = yield* setUp;
 
-    const login = yield* logIn(env, ada.token, "--url", "127.0.0.1:1");
+    const login = yield* logIn(env, ada, "--url", "127.0.0.1:1");
 
     expect(login).toMatchObject({ exitCode: 1, stderrJson: { error: { code: "unreachable" } } });
     expect(login.stderr).toContain("cannot reach https://127.0.0.1:1: ");
@@ -182,8 +169,8 @@ it.effect("the most recent login is the default board, and COOKOUT_URL overrides
   Effect.gen(function* overrideDefault() {
     const { ada, cookout, env } = yield* setUp;
     const second = yield* cookout.startSecondServer;
-    yield* logIn(env, ada.token, "--url", cookout.url);
-    yield* logIn(env, ada.token, "--url", second.url);
+    yield* logIn(env, ada, "--url", cookout.url);
+    yield* logIn(env, ada, "--url", second.url);
 
     const results = yield* Effect.all(
       [run(env, "whoami"), run({ ...env, COOKOUT_URL: cookout.url }, "whoami")],
@@ -201,8 +188,8 @@ it.effect("logout removes the default board's Login, or the one for --url", () =
   Effect.gen(function* logoutDefault() {
     const { ada, cookout, env } = yield* setUp;
     const second = yield* cookout.startSecondServer;
-    yield* logIn(env, ada.token, "--url", cookout.url);
-    yield* logIn(env, ada.token, "--url", second.url);
+    yield* logIn(env, ada, "--url", cookout.url);
+    yield* logIn(env, ada, "--url", second.url);
 
     const results = yield* Effect.all(
       [
@@ -229,15 +216,15 @@ it.effect("an agent session with no COOKOUT_URL joins the default board, but nev
   Effect.gen(function* agentUsesDefaultBoard() {
     const { ada, cookout, env } = yield* setUp;
     const fs = yield* FileSystem.FileSystem;
-    const bot = yield* cookout.createIdentity("release-bot");
+    const aide = yield* cookout.createIdentity("release-bot");
     const stateFolder = yield* Effect.orDie(fs.makeTempDirectoryScoped({ prefix: "cookout-state-" }));
     const agent = { ...env, CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "session-1", COOKOUT_STATE_DIR: stateFolder };
-    yield* logIn(env, ada.token, "--url", cookout.url);
+    yield* logIn(env, ada, "--url", cookout.url);
 
     const results = yield* Effect.all(
       [
         run(agent, "whoami"),
-        run({ ...agent, COOKOUT_TOKEN: bot.token }, "join", "--as", "release-bot"),
+        run({ ...agent, COOKOUT_TOKEN: aide.token }, "join", "--as", "release-bot"),
         run(agent, "whoami"),
       ],
       ONE_AT_A_TIME,

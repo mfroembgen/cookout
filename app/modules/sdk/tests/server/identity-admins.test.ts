@@ -109,18 +109,3 @@ it.effect("an admin removes its own admin while another remains, and its next ad
     expect(refused).toMatchObject({ code: "admin_only", status: 403 });
   }).pipe(Effect.provide(testCookout())),
 );
-
-it.effect("the admin identity gets its admin back at the next boot", () =>
-  Effect.gen(function* bootRestores() {
-    const cookout = yield* TestCookout;
-    const grace = yield* cookout.createIdentity("grace", HUMAN);
-    yield* answer(() => cookout.client.makeAdmin("grace"));
-    yield* answer(() => grace.client.removeAdmin("admin"));
-    const before = yield* answer(cookout.client.whoami);
-    const restarted = yield* cookout.restart;
-    const after = yield* answer(restarted.whoami);
-
-    expect(before.identity).toMatchObject({ admin: false, name: "admin" });
-    expect(after.identity).toMatchObject({ admin: true, name: "admin" });
-  }).pipe(Effect.provide(testCookout({ storage: "sqlite" }))),
-);

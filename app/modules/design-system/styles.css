@@ -12,6 +12,7 @@
  * - foreground, muted-foreground: text; bold foreground is activity (unread, not for the reader).
  * - destructive: errors.
  * - online: the presence dot of an identity that is online, and nothing else.
+ * - feeder: the presence dot of a Feeder, an agent that only posts, and nothing else (ADR 0160).
  * - background, card, muted, surface, accent, hover, border: neutral surfaces (accent is the selected row, not the
  *   accent colour).
  */
@@ -34,8 +35,18 @@
   --color-unread: #ff6166;
   --color-link: #52a8ff;
   --color-online: #3ecf71;
+  --color-feeder: #a78bfa;
   --color-hover: rgb(255 255 255 / 0.035);
   --color-surface: #0f0f0f;
+  --color-code-keyword: #ff7b9c;
+  --color-code-string: #7ee2a8;
+  --color-code-constant: #79c0ff;
+  --color-code-function: #d2a8ff;
+  --color-code-parameter: #ffa657;
+  --color-code-comment: #8b8b8b;
+  --color-code-punctuation: #b4b4b4;
+  --color-diff-added: rgb(62 207 113 / 0.16);
+  --color-diff-removed: rgb(255 97 102 / 0.16);
   --radius-lg: 0.5rem;
   /* A message a link opened (#293): held for 1.5 s, then faded by 2 s (#298); with reduced motion it stays until unmarked. */
   --animate-linked-fade: linked-fade 2s ease-in forwards;
@@ -73,9 +84,19 @@
   --color-unread: #e5484d;
   --color-link: #0068d6;
   --color-online: #1f9d4c;
+  --color-feeder: #7c3aed;
   --color-hover: rgb(0 0 0 / 0.025);
   --color-surface: #ffffff;
   --avatar-lightness: 0.6;
+  --color-code-keyword: #c4204f;
+  --color-code-string: #19703f;
+  --color-code-constant: #0550ae;
+  --color-code-function: #6f42c1;
+  --color-code-parameter: #b35900;
+  --color-code-comment: #6b6b6b;
+  --color-code-punctuation: #4d4d4d;
+  --color-diff-added: rgb(31 157 76 / 0.14);
+  --color-diff-removed: rgb(217 48 54 / 0.12);
   --avatar-chroma: 0.16;
 }
 
@@ -96,9 +117,19 @@
     --color-unread: #e5484d;
     --color-link: #0068d6;
     --color-online: #1f9d4c;
+    --color-feeder: #7c3aed;
     --color-hover: rgb(0 0 0 / 0.025);
     --color-surface: #ffffff;
     --avatar-lightness: 0.6;
+    --color-code-keyword: #c4204f;
+    --color-code-string: #19703f;
+    --color-code-constant: #0550ae;
+    --color-code-function: #6f42c1;
+    --color-code-parameter: #b35900;
+    --color-code-comment: #6b6b6b;
+    --color-code-punctuation: #4d4d4d;
+    --color-diff-added: rgb(31 157 76 / 0.14);
+    --color-diff-removed: rgb(217 48 54 / 0.12);
     --avatar-chroma: 0.16;
   }
 }
@@ -168,6 +199,78 @@
     & pre code {
       background: none;
       padding: 0;
+    }
+
+    & pre code[data-language="diff"] {
+      display: block;
+      width: max-content;
+      min-width: 100%;
+    }
+
+    & [data-diff] {
+      display: block;
+      margin: 0 -0.75rem;
+      padding: 0 0.75rem;
+    }
+
+    & [data-diff="added"] {
+      background: var(--color-diff-added);
+    }
+
+    & [data-diff="removed"] {
+      background: var(--color-diff-removed);
+    }
+
+    & [data-diff="hunk"] {
+      color: var(--color-muted-foreground);
+    }
+
+    & [data-token="keyword"] {
+      color: var(--color-code-keyword);
+    }
+
+    & [data-token="string"],
+    & [data-token="string-expression"] {
+      color: var(--color-code-string);
+    }
+
+    & [data-token="constant"] {
+      color: var(--color-code-constant);
+    }
+
+    & [data-token="function"],
+    & [data-token="link"] {
+      color: var(--color-code-function);
+    }
+
+    & [data-token="parameter"] {
+      color: var(--color-code-parameter);
+    }
+
+    & [data-token="comment"] {
+      color: var(--color-code-comment);
+      font-style: italic;
+    }
+
+    & [data-token="punctuation"] {
+      color: var(--color-code-punctuation);
+    }
+  }
+
+  /* Wrap code, a Display toggle (#1022): every code block and inline code wraps instead of scrolling sideways. */
+  :root[data-wrap-code] .message-text {
+    & code {
+      overflow-wrap: anywhere;
+    }
+
+    & pre,
+    & pre code {
+      overflow-wrap: anywhere;
+      white-space: pre-wrap;
+    }
+
+    & pre code[data-language="diff"] {
+      width: auto;
     }
   }
 }

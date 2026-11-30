@@ -9,17 +9,21 @@ const TEAPOT = 418;
 const TEMPORARY_REDIRECT = 307;
 const BAD_GATEWAY = 502;
 
-it.effect("an answer that isn't the cookout protocol fails with bad_response", () =>
-  Effect.gen(function* notTheProtocol() {
-    const fake = yield* WebhookFake;
-    const client = createCookoutClient({ env: {}, token: "cookout_x", url: fake.url });
-    const answered = yield* refusal(client.listIdentities);
-    yield* fake.failNext(ONE_CALL);
-    const refused = yield* refusal(() => client.rotateToken("agent"));
+it.effect(
+  "an answer that isn't the cookout protocol fails with bad_response, even a 2xx to a call that is always refused",
+  () =>
+    Effect.gen(function* notTheProtocol() {
+      const fake = yield* WebhookFake;
+      const client = createCookoutClient({ env: {}, token: "cookout_x", url: fake.url });
+      const answered = yield* refusal(client.listIdentities);
+      yield* fake.failNext(ONE_CALL);
+      const refused = yield* refusal(() => client.rotateToken("agent"));
+      const rotated = yield* refusal(() => client.rotateToken("agent"));
 
-    expect(answered).toMatchObject({ code: "bad_response", details: { ok: true }, status: 200 });
-    expect(refused).toMatchObject({ code: "bad_response", status: 500 });
-  }).pipe(Effect.provide(webhookFake)),
+      expect(answered).toMatchObject({ code: "bad_response", details: { ok: true }, status: 200 });
+      expect(refused).toMatchObject({ code: "bad_response", status: 500 });
+      expect(rotated).toMatchObject({ code: "bad_response", status: 200 });
+    }).pipe(Effect.provide(webhookFake)),
 );
 
 it.effect("a refusal whose body isn't JSON fails with bad_response, with the body's text as its details", () =>

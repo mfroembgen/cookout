@@ -15,7 +15,7 @@ interface ThreadCardComposerProps {
 
 export function ThreadCardComposer(props: ThreadCardComposerProps): ReactNode {
   const { channel, thread } = props;
-  const messages = useThreadRead({ acking: false, place: { channel, id: thread } });
+  const messages = useThreadRead({ place: { channel, id: thread } });
   const draft = threadDraft({ channel, composer: props.composer, me: props.me, messages, thread });
   return <IdentityCardComposer value={draft.replyTo}>{props.children}</IdentityCardComposer>;
 }

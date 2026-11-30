@@ -1,14 +1,5 @@
 import { Array as Arr, Effect, FileSystem, Layer, Path, Schema, String as Str } from "effect";
-import {
-  answer,
-  commandLineServices,
-  freshDatabasePath,
-  refusal,
-  runCookout,
-  runServe,
-  silentConnection,
-  startServe,
-} from "../../../testing/server.ts";
+import { answer, freshDatabasePath, refusal, runServe, silentConnection, startServe } from "../../../testing/server.ts";
 import { createTestAgent, testClient } from "../../../testing/index.ts";
 import { expect, it } from "@effect/vitest";
 import { NodeServices } from "@effect/platform-node";
@@ -22,8 +13,9 @@ interface StoredFiles {
 
 const ISSUED = 3;
 const UNAUTHORIZED = 401;
-const NEW_ADMIN_TOKEN = "new-admin-token-0123456789abcdef0123456789";
-const SHORT_ADMIN_TOKEN = "hunter2-but-longer";
+const ADMIN_TOKEN = "test-admin-token-0123456789abcdef0123456789";
+const IGNORED =
+  "COOKOUT_ADMIN_TOKEN and COOKOUT_ADMIN_NAME are ignored: an admin logs in with a login link (cookout admin login-link <name>), so unset them.";
 const EXIT_FAILURE = 1;
 const POSTGRES_URL = "postgres://cookout:hunter2-the-password@db.example:5432/board";
 const mentionsAToken = Schema.is(Schema.Struct({ adminToken: Schema.Unknown }));
@@ -44,39 +36,40 @@ function filesNextTo(database: string): Effect.Effect<StoredFiles, never, FileSy
   }).pipe(Effect.orDie);
 }
 
-function issueTokens(url: string, adminToken: string): Effect.Effect<readonly string[]> {
-  return Effect.gen(function* createAndRotate() {
-    const admin = testClient({ env: {}, token: adminToken, url });
+function issueTokens(url: string, adminSession: string): Effect.Effect<readonly string[]> {
+  return Effect.gen(function* createAndKeyAgain() {
+    const admin = testClient({ env: {}, token: adminSession, url });
     const created = yield* answer(() => createTestAgent({ by: admin, displayName: "agent", name: "agent" }));
-    const rotated = yield* answer(() => admin.rotateToken("agent"));
-    return [adminToken, created.token, rotated.token];
+    const second = yield* answer(() => admin.createAgentKey("agent", { name: "second" }));
+    return [adminSession, created.token, second.token];
   });
 }
 
-it.effect("a fresh board's admin works with COOKOUT_ADMIN_TOKEN, and serve prints nothing about it", () =>
-  Effect.gen(function* adminTokenFromSetting() {
-    const database = yield* freshDatabasePath;
-    const server = yield* startServe({ database });
-    const whoami = yield* answer(testClient({ env: {}, token: server.adminToken, url: server.url }).whoami);
+it.effect(
+  "cookout serve with COOKOUT_ADMIN_TOKEN and COOKOUT_ADMIN_NAME set warns once that they are ignored, and starts",
+  () =>
+    Effect.gen(function* adminSettingIgnored() {
+      const database = yield* freshDatabasePath;
+      const env = { COOKOUT_ADMIN_NAME: "matt", COOKOUT_ADMIN_TOKEN: ADMIN_TOKEN };
+      const server = yield* startServe({ database, env });
+      const whoami = yield* answer(testClient({ env: {}, token: server.adminSession, url: server.url }).whoami);
+      const refused = yield* refusal(testClient({ env: {}, token: ADMIN_TOKEN, url: server.url }).whoami);
+      const warnings = Arr.filter(Str.split(server.stderr, "\n"), Str.includes("COOKOUT_ADMIN_TOKEN"));
 
-    expect(whoami.identity).toMatchObject({ admin: true, name: "admin" });
-    expect(server.stdout).not.toContain(server.adminToken);
-    expect(Arr.filter(server.lines, mentionsAToken)).toStrictEqual([]);
-  }).pipe(Effect.provide([NodeServices.layer, secretsLive])),
+      expect(warnings).toStrictEqual([IGNORED]);
+      expect({ refused, whoami: whoami.identity }).toMatchObject({
+        refused: { code: "token_unknown", status: UNAUTHORIZED },
+        whoami: { admin: true, name: "admin" },
+      });
+      expect(Arr.filter(server.lines, mentionsAToken)).toStrictEqual([]);
+    }).pipe(Effect.provide([NodeServices.layer, secretsLive])),
 );
 
-it.effect("restarting a board with a different COOKOUT_ADMIN_TOKEN makes the new one work and the old one fail", () =>
-  Effect.gen(function* restartWithNewAdminToken() {
-    const database = yield* freshDatabasePath;
-    const first = yield* startServe({ database });
-    yield* first.stop;
-    const second = yield* startServe({ adminToken: NEW_ADMIN_TOKEN, database });
-    const whoami = yield* answer(testClient({ env: {}, token: NEW_ADMIN_TOKEN, url: second.url }).whoami);
-    const old = yield* refusal(testClient({ env: {}, token: first.adminToken, url: second.url }).whoami);
+it.effect("cookout serve with neither COOKOUT_ADMIN_TOKEN nor COOKOUT_ADMIN_NAME set prints no warning", () =>
+  Effect.gen(function* noWarning() {
+    const server = yield* startServe({ database: yield* freshDatabasePath, env: { COOKOUT_ADMIN_TOKEN: "" } });
 
-    expect(whoami.identity).toMatchObject({ admin: true, name: "admin" });
-    expect(old).toMatchObject({ status: UNAUTHORIZED });
-    expect(second.stdout).not.toContain(NEW_ADMIN_TOKEN);
+    expect(server.stderr).toBe("");
   }).pipe(Effect.provide([NodeServices.layer, secretsLive])),
 );
 
@@ -85,7 +78,7 @@ it.effect("a stopping board drops a connection that never sent a request instead
     const database = yield* freshDatabasePath;
     const server = yield* startServe({ database });
     const silent = yield* silentConnection(server.url);
-    const whoami = yield* answer(testClient({ env: {}, token: server.adminToken, url: server.url }).whoami);
+    const whoami = yield* answer(testClient({ env: {}, token: server.adminSession, url: server.url }).whoami);
     yield* server.stop;
     yield* silent.dropped;
 
@@ -97,7 +90,7 @@ it.effect("the database never holds a token itself", () =>
   Effect.gen(function* noTokensOnDisk() {
     const database = yield* freshDatabasePath;
     const server = yield* startServe({ database });
-    const tokens = yield* issueTokens(server.url, server.adminToken);
+    const tokens = yield* issueTokens(server.url, server.adminSession);
     yield* server.stop;
     const { files, text } = yield* filesNextTo(database);
     const onDisk = Arr.filter(tokens, (token) => Str.includes(token)(text));
@@ -105,52 +98,6 @@ it.effect("the database never holds a token itself", () =>
     expect(files).toContain("cookout.db");
     expect(tokens).toHaveLength(ISSUED);
     expect(onDisk).toStrictEqual([]);
-  }).pipe(Effect.provide([NodeServices.layer, secretsLive])),
-);
-
-it.effect("cookout serve refuses to start without COOKOUT_ADMIN_TOKEN and says how to set it", () =>
-  Effect.gen(function* refusesWithoutAdminToken() {
-    const refused = yield* runCookout({ args: ["serve", "--port", "0", "--host", "127.0.0.1"], env: {} });
-
-    expect(refused).toMatchObject({ exitCode: EXIT_FAILURE, stdout: "" });
-    expect(refused.stderr).toContain("COOKOUT_ADMIN_TOKEN must be set");
-    expect(refused.stderr).toContain("openssl rand -hex 32");
-  }).pipe(Effect.provide(commandLineServices)),
-);
-
-it.effect("cookout serve refuses a COOKOUT_ADMIN_TOKEN too short to be a token without showing it", () =>
-  Effect.gen(function* refusesShortAdminToken() {
-    const refused = yield* runCookout({
-      args: ["serve", "--port", "0", "--host", "127.0.0.1"],
-      env: { COOKOUT_ADMIN_TOKEN: SHORT_ADMIN_TOKEN },
-    });
-
-    expect(refused).toMatchObject({ exitCode: EXIT_FAILURE, stdout: "" });
-    expect(refused.stderr).toContain("at least 32 characters");
-    expect(refused.stderr).not.toContain(SHORT_ADMIN_TOKEN);
-  }).pipe(Effect.provide(commandLineServices)),
-);
-
-it.effect("cookout serve gives the admin token to COOKOUT_ADMIN_NAME, and to admin when it is empty", () =>
-  Effect.gen(function* adminNameFromSetting() {
-    const named = yield* startServe({ database: yield* freshDatabasePath, env: { COOKOUT_ADMIN_NAME: "matt" } });
-    const empty = yield* startServe({ database: yield* freshDatabasePath, env: { COOKOUT_ADMIN_NAME: "" } });
-    const matt = yield* answer(testClient({ env: {}, token: named.adminToken, url: named.url }).whoami);
-    const admin = yield* answer(testClient({ env: {}, token: empty.adminToken, url: empty.url }).whoami);
-
-    expect(matt.identity).toMatchObject({ admin: true, kind: "human", name: "matt" });
-    expect(admin.identity).toMatchObject({ admin: true, kind: "human", name: "admin" });
-  }).pipe(Effect.provide([NodeServices.layer, secretsLive])),
-);
-
-it.effect("cookout serve refuses a COOKOUT_ADMIN_NAME that breaks the identity-name rule", () =>
-  Effect.gen(function* refusesBadAdminName() {
-    const database = yield* freshDatabasePath;
-    const refused = yield* runServe({ database, env: { COOKOUT_ADMIN_NAME: "Not_A_Name" } });
-
-    expect(refused).toMatchObject({ exitCode: EXIT_FAILURE, stdout: "" });
-    expect(refused.stderrJson).toMatchObject({ error: { code: "admin_name_invalid" } });
-    expect(refused.stderr).toContain("COOKOUT_ADMIN_NAME must be an identity name");
   }).pipe(Effect.provide([NodeServices.layer, secretsLive])),
 );
 
@@ -196,7 +143,7 @@ it.effect(
     Effect.gen(function* printsDefect() {
       const database = yield* freshDatabasePath;
       const crash = Layer.effectDiscard(Effect.die(new Error("the disk caught fire")));
-      const failed = yield* runServe({ database, storage: (setting) => Layer.provide(storageLayer(setting), crash) });
+      const failed = yield* runServe({ database, storage: (opening) => Layer.provide(storageLayer(opening), crash) });
 
       expect(failed).toMatchObject({ exitCode: EXIT_FAILURE, stdout: "" });
       expect(failed.stderr).toMatch(
@@ -210,7 +157,7 @@ it.effect("cookout serve that crashes while starting with something other than a
   Effect.gen(function* printsBareDefect() {
     const database = yield* freshDatabasePath;
     const crash = Layer.effectDiscard(Effect.die("the disk caught fire"));
-    const failed = yield* runServe({ database, storage: (setting) => Layer.provide(storageLayer(setting), crash) });
+    const failed = yield* runServe({ database, storage: (opening) => Layer.provide(storageLayer(opening), crash) });
 
     expect(failed).toMatchObject({
       exitCode: EXIT_FAILURE,
@@ -219,27 +166,12 @@ it.effect("cookout serve that crashes while starting with something other than a
   }).pipe(Effect.provide([NodeServices.layer, secretsLive])),
 );
 
-it.effect("cookout serve refuses a COOKOUT_ADMIN_NAME that names an agent, naming the clash", () =>
-  Effect.gen(function* refusesAgentAdminName() {
-    const database = yield* freshDatabasePath;
-    const first = yield* startServe({ database });
-    const admin = testClient({ env: {}, token: first.adminToken, url: first.url });
-    yield* answer(() => createTestAgent({ by: admin, displayName: "release-bot", name: "release-bot" }));
-    yield* first.stop;
-    const refused = yield* runServe({ database, env: { COOKOUT_ADMIN_NAME: "release-bot" } });
-
-    expect(refused).toMatchObject({ exitCode: EXIT_FAILURE, stdout: "" });
-    expect(refused.stderrJson).toMatchObject({ error: { code: "admin_name_agent" } });
-    expect(refused.stderr).toContain("release-bot, an agent");
-  }).pipe(Effect.provide([NodeServices.layer, secretsLive])),
-);
-
 it.effect("cookout serve without DATABASE_URL opens the SQLite file at COOKOUT_DB, as before, and names it", () =>
   Effect.gen(function* serveSqliteFromSetting() {
     const fs = yield* FileSystem.FileSystem;
     const database = yield* freshDatabasePath;
     const server = yield* startServe({ env: { COOKOUT_DB: database } });
-    const whoami = yield* answer(testClient({ env: {}, token: server.adminToken, url: server.url }).whoami);
+    const whoami = yield* answer(testClient({ env: {}, token: server.adminSession, url: server.url }).whoami);
     const made = yield* fs.exists(database);
 
     expect(whoami.identity).toMatchObject({ name: "admin" });
@@ -253,7 +185,7 @@ it.effect("cookout serve whose start fails quoting DATABASE_URL prints only its 
     const crash = Layer.effectDiscard(Effect.die(new Error(`could not reach ${POSTGRES_URL}`)));
     const failed = yield* runServe({
       env: { DATABASE_URL: POSTGRES_URL },
-      storage: (setting) => Layer.provide(storageLayer(setting), crash),
+      storage: (opening) => Layer.provide(storageLayer(opening), crash),
     });
 
     expect(failed).toMatchObject({ exitCode: EXIT_FAILURE, stdout: "" });

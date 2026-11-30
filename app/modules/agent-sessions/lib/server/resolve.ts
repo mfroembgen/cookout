@@ -10,9 +10,9 @@ import {
   notBroughtIn,
   notYourIdentity,
   onlyAgentsJoin,
+  refuseFeeder,
 } from "./refusals.ts";
 import type { Refusal } from "../../../http/index.ts";
-import type { Secrets } from "../../../secrets/server.ts";
 import { isIdentityName } from "../../../identities/index.ts";
 import { isoTimeOf } from "../../../time/server.ts";
 
@@ -25,7 +25,6 @@ interface Resolved {
 
 interface On {
   readonly publishIdentity: (identity: Identity) => Effect.Effect<void>;
-  readonly secrets: Secrets["Service"];
   readonly storage: Storage["Service"];
 }
 
@@ -68,7 +67,7 @@ function joinOwned(found: AgentIdentity, naming: Naming): Fails<Resolved> {
   if (found.deactivated === true) {
     return Effect.fail(identityDeactivated(found.name));
   }
-  return Effect.succeed({ created: false, identity: found });
+  return Effect.as(refuseFeeder(found), { created: false, identity: found });
 }
 
 function createOwned(asked: Asked): Fails<Resolved> {
@@ -87,8 +86,7 @@ function createOwned(asked: Asked): Fails<Resolved> {
       name,
       owner,
     };
-    const hash = yield* Effect.flatMap(on.secrets.newToken, on.secrets.hashToken);
-    const result = yield* on.storage.createIdentity(identity, hash);
+    const result = yield* on.storage.createIdentity(identity);
     if (result !== "created") {
       return yield* Effect.fail(createRefusals(name)[result]);
     }
@@ -148,7 +146,7 @@ function agentToJoin(join: Join): Fails<Resolved> {
   if (Predicate.isNotUndefined(naming.displayName)) {
     return Effect.fail(displayNameOnExistingAgent(caller.name));
   }
-  return Effect.succeed({ created: false, identity: caller });
+  return Effect.as(refuseFeeder(caller), { created: false, identity: caller });
 }
 
 interface Preview {

@@ -1,5 +1,5 @@
 import type { CookoutClient, CookoutEvent, EventStream } from "../../sdk/index.ts";
-import { addCommand, suggestedFor } from "./commands.ts";
+import { addWebhookCommand, suggestedFor } from "./webhook-commands.ts";
 import { adminClient, clientWith, newIdentity } from "./identities.ts";
 import { expect, it } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
@@ -83,8 +83,9 @@ async function openWithListHeld(channel: string): Promise<HeldOpen> {
 }
 
 async function agentCard(name: string): Promise<HTMLElement> {
-  const card = await screen.findByRole("group", { name: `@${name}` });
-  return card;
+  const panel = await screen.findByRole("complementary", { name: "Profile" });
+  await within(panel).findByRole("heading", { level: 3, name: new RegExp(`@${name}`, "u") });
+  return panel;
 }
 
 async function ownerWithAgent(prefix: string): Promise<CookoutClient> {
@@ -93,15 +94,17 @@ async function ownerWithAgent(prefix: string): Promise<CookoutClient> {
   return human.client;
 }
 
-it("a command registered elsewhere shows in the / suggestions without a reload", { timeout: 5000 }, async () => {
+it("a Webhook command registered elsewhere shows in the / suggestions without a reload", {
+  timeout: 5000,
+}, async () => {
   expect.hasAssertions();
 
-  await addCommand({ description: "Builds it", name: "web-live-command-build" });
+  await addWebhookCommand({ description: "Builds it", name: "web-live-command-build" });
   const close = await openChannelLive(adminClient(), "web-live-command");
 
   await expect(suggestedFor("/web-live-command")).resolves.toStrictEqual(["/web-live-command-buildBuilds it"]);
 
-  await addCommand({ description: "Ships it", name: "web-live-command-ship" });
+  await addWebhookCommand({ description: "Ships it", name: "web-live-command-ship" });
 
   await waitFor(async () => {
     await expect(suggestedFor("/web-live-command")).resolves.toStrictEqual([
@@ -113,11 +116,11 @@ it("a command registered elsewhere shows in the / suggestions without a reload",
   await close();
 });
 
-it("an agent's join and leave elsewhere show in Settings without a reload", { timeout: 5000 }, async () => {
+it("an agent's join and leave elsewhere show on its profile without a reload", { timeout: 5000 }, async () => {
   expect.hasAssertions();
 
   const human = await ownerWithAgent("web-live-session");
-  const close = await openLive(human, "#/settings/agents?profile=web-live-session-bot");
+  const close = await openLive(human, "#/people/web-live-session-bot");
   const card = await agentCard("web-live-session-bot");
   await within(card).findByText("No live session");
   const { agentSessionToken } = await human.join({ as: "web-live-session-bot", host: "laptop" });
@@ -129,12 +132,12 @@ it("an agent's join and leave elsewhere show in Settings without a reload", { ti
   await close();
 });
 
-it("an agent's session that expires leaves Settings without a reload", { timeout: 5000 }, async () => {
+it("an agent's session that expires leaves its profile without a reload", { timeout: 5000 }, async () => {
   expect.hasAssertions();
 
   const human = await ownerWithAgent("web-live-expiry");
   await human.join({ as: "web-live-expiry-bot", host: "laptop", idleExpiry: "1s" });
-  const close = await openLive(human, "#/settings/agents");
+  const close = await openLive(human, "#/people/web-live-expiry-bot");
   const card = await agentCard("web-live-expiry-bot");
   await within(card).findByText(/^Joined from laptop/u);
 
@@ -143,12 +146,14 @@ it("an agent's session that expires leaves Settings without a reload", { timeout
   await close();
 });
 
-it("an agent deactivated elsewhere shows no live session in Settings without a reload", { timeout: 5000 }, async () => {
+it("an agent deactivated elsewhere shows no live session on its profile without a reload", {
+  timeout: 5000,
+}, async () => {
   expect.hasAssertions();
 
   const human = await ownerWithAgent("web-live-deactivated");
   await human.join({ as: "web-live-deactivated-bot", host: "laptop" });
-  const close = await openLive(human, "#/settings/agents");
+  const close = await openLive(human, "#/people/web-live-deactivated-bot");
   const card = await agentCard("web-live-deactivated-bot");
   await within(card).findByText(/^Joined from laptop/u);
   await adminClient().deactivateIdentity("web-live-deactivated-bot");

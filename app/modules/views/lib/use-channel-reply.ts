@@ -39,12 +39,12 @@ export function useChannelReply({
   const { replyPost } = useSyncExternalStore(selection.subscribe, selection.snapshot);
   const post = replyPost ?? newest;
   const store = useBoardStore();
-  const { read: messages, state } = useShownThread({ acking: false, place: { channel, id: post.id } });
+  const { read: messages, state } = useShownThread({ place: { channel, id: post.id } });
   const draft = threadDraft({ channel, composer, me, messages, thread: post.id });
   const onReply = useCallback(
     (_name: string | null, message: Message) => {
       selection.chooseReplyPost(message);
-      const chosen = threadRead({ acking: false, place: { channel, id: message.id }, store });
+      const chosen = threadRead({ place: { channel, id: message.id }, store });
       threadDraft({ channel, composer, me, messages: chosen, thread: message.id }).replyTo(null);
     },
     [channel, composer, me, selection, store],

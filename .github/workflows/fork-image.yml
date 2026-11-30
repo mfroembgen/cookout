@@ -37,10 +37,11 @@ jobs:
       - name: Smoke-test the image on a read-only root
         run: |
           docker build --tag cookout:check .
-          trap 'docker logs cookout' EXIT
-          (umask 077 && printf 'cookout_%s' "$(openssl rand -hex 32)" > "$RUNNER_TEMP/admin-token")
-          COOKOUT_ADMIN_TOKEN="$(cat "$RUNNER_TEMP/admin-token")" docker run -d --name cookout --read-only --tmpfs /tmp \
-            -v cookout-data:/data -p 127.0.0.1:8080:8080 -e COOKOUT_PUBLIC_URL=http://127.0.0.1:8080 -e COOKOUT_ADMIN_TOKEN \
+          COOKOUT_SECRETS_KEY="$(openssl rand -hex 32)"
+          export COOKOUT_SECRETS_KEY
+          docker run -d --name cookout --read-only --tmpfs /tmp \
+            -v cookout-data:/data -p 127.0.0.1:8080:8080 \
+            -e COOKOUT_PUBLIC_URL=http://127.0.0.1:8080 -e COOKOUT_SECRETS_KEY \
             cookout:check
           for _ in $(seq 30); do curl -fs http://127.0.0.1:8080/v1/health && break; sleep 1; done
           curl -fs http://127.0.0.1:8080/v1/health | grep -F '"status":"ok"'
@@ -68,7 +69,11 @@ jobs:
           test "$(npx -y "$SOURCE" --version)" = "cookout v$VERSION"
           npx -y "$SOURCE" --help | grep -F 'cookout <subcommand>'
           export CODEX_THREAD_ID="smoke-$GITHUB_RUN_ID" COOKOUT_URL=http://127.0.0.1:8080 COOKOUT_STATE_DIR="$RUNNER_TEMP/cli-state"
-          COOKOUT_TOKEN="$(cat "$RUNNER_TEMP/admin-token")" npx -y "$SOURCE" join --as smoke --display-name 'Smoke test' > /dev/null
+          setup="$(docker logs cookout 2>/dev/null | jq -Rre '(fromjson? // {}) | .setupLink // empty')"
+          body="$(jq -cn --arg secret "${setup##*/}" '{name:"smoke-admin", $secret}')"
+          session="$(curl -fsS -D - -o /dev/null --json "$body" "$COOKOUT_URL/v1/setup-links/redeem" | awk 'tolower($1) == "set-cookie:" && $2 ~ /^cookout_session=/ { split($2, fields, /[=;]/); print fields[2] }')"
+          test -n "$session"
+          COOKOUT_SESSION="$session" npx -y "$SOURCE" join --as smoke --display-name 'Smoke test' > /dev/null
           npx -y "$SOURCE" whoami | jq -e '.source == "agent session token" and .identity.kind == "agent" and .identity.name == "smoke"'
           npx -y "$SOURCE" leave > /dev/null
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -105,18 +110,17 @@ jobs:
         run: |
           runs="$(gh run list --workflow check.yml --commit "$GITHUB_SHA" --status success --json databaseId --jq length)"
           test "$runs" -gt 0 || { echo "check.yml has not passed on $GITHUB_SHA; dispatch it on main first" >&2; exit 1; }
-      - name: Require the tag on upstream's first commit releasing this version
+      - name: Require the tag on the pinned upstream release commit
         id: source
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           tag="@ai-hero/cookout@$VERSION"
           git fetch --no-tags https://github.com/mattpocock/cookout.git main
-          release_sha=""
-          for commit in $(git rev-list --reverse FETCH_HEAD -- package.json); do
-            if [ "$(git show "$commit:package.json" | jq -r .version)" = "$VERSION" ]; then release_sha="$commit"; break; fi
-          done
-          test -n "$release_sha" || { echo "no commit on upstream main releases $VERSION" >&2; exit 1; }
+          release_sha="$(cat .github/fork-upstream.sha)"
+          [[ "$release_sha" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$release_sha" FETCH_HEAD
+          test "$(git show "$release_sha:package.json" | jq -r .version)" = "$VERSION"
           test "$(git rev-parse "$tag^{commit}")" = "$release_sha" || { echo "$tag is not upstream's release commit $release_sha" >&2; exit 1; }
           git merge-base --is-ancestor "$release_sha" "$GITHUB_SHA"
           test "$release_sha" != "$GITHUB_SHA"
@@ -386,9 +390,11 @@ jobs:
           ref="ghcr.io/mfroembgen/cookout:$VERSION"
           docker pull --quiet "$ref"
           test "$(docker image inspect "$ref" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$GITHUB_SHA"
-          (umask 077 && printf 'cookout_%s' "$(openssl rand -hex 32)" > "$RUNNER_TEMP/admin-token")
-          COOKOUT_ADMIN_TOKEN="$(cat "$RUNNER_TEMP/admin-token")" docker run -d --name cookout --read-only --tmpfs /tmp \
-            -v cookout-data:/data -p 127.0.0.1:8080:8080 -e COOKOUT_PUBLIC_URL=http://127.0.0.1:8080 -e COOKOUT_ADMIN_TOKEN "$ref"
+          COOKOUT_SECRETS_KEY="$(openssl rand -hex 32)"
+          export COOKOUT_SECRETS_KEY
+          docker run -d --name cookout --read-only --tmpfs /tmp \
+            -v cookout-data:/data -p 127.0.0.1:8080:8080 \
+            -e COOKOUT_PUBLIC_URL=http://127.0.0.1:8080 -e COOKOUT_SECRETS_KEY "$ref"
           for _ in $(seq 30); do curl -fs http://127.0.0.1:8080/v1/health && break; sleep 1; done
           curl -fs http://127.0.0.1:8080/v1/health | grep -F '"status":"ok"'
       - name: Run the released CLI as the skill runs it
@@ -397,6 +403,10 @@ jobs:
           cookout() { (cd / && npx -y -q --allow-remote=root "$source" "$@"); }
           test "$(cookout --version)" = "cookout v$VERSION"
           export CODEX_THREAD_ID="smoke-$GITHUB_RUN_ID" COOKOUT_URL=http://127.0.0.1:8080 COOKOUT_STATE_DIR="$RUNNER_TEMP/cli-state"
-          COOKOUT_TOKEN="$(cat "$RUNNER_TEMP/admin-token")" cookout join --as smoke --display-name 'Smoke test' > /dev/null
+          setup="$(docker logs cookout 2>/dev/null | jq -Rre '(fromjson? // {}) | .setupLink // empty')"
+          body="$(jq -cn --arg secret "${setup##*/}" '{name:"smoke-admin", $secret}')"
+          session="$(curl -fsS -D - -o /dev/null --json "$body" "$COOKOUT_URL/v1/setup-links/redeem" | awk 'tolower($1) == "set-cookie:" && $2 ~ /^cookout_session=/ { split($2, fields, /[=;]/); print fields[2] }')"
+          test -n "$session"
+          COOKOUT_SESSION="$session" cookout join --as smoke --display-name 'Smoke test' > /dev/null
           cookout whoami | jq -e '.source == "agent session token" and .identity.kind == "agent" and .identity.name == "smoke"'
           cookout leave > /dev/null

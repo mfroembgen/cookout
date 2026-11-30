@@ -27,11 +27,9 @@ it.effect.each(storageLayers)(
       yield* storage.createIdentity(human("grace"), hashB);
       const result = yield* storage.setAdmin(nameOf("grace"), true);
       const found = yield* storage.findIdentityByName(nameOf("grace"));
-      const byToken = yield* storage.findIdentityByTokenHash(hashB);
 
       expect(result).toStrictEqual({ identity: human("grace", true), status: "set" });
       expect(found).toStrictEqual(human("grace", true));
-      expect(byToken).toStrictEqual({ identity: human("grace", true), status: "active" });
     }),
 );
 

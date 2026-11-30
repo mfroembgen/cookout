@@ -14,22 +14,25 @@ interface MessageLayoutParts extends Parts {
   readonly actionHref: string | null;
   readonly actionLabel: string;
   readonly onAction: (() => void) | null;
-  readonly threadHref: string | null;
   readonly replyOnHover: boolean;
   readonly choices: readonly MenuChoice[];
   readonly reactions: readonly ReactionChoice[];
   readonly thread: ThreadChoice | null;
+  readonly closed: boolean;
 }
 
 interface MessageItemParts extends Omit<MessageLayoutParts, "choices" | "reactions" | "thread"> {
   readonly menu: MessageMenuParts;
+  readonly threadHref: string | null;
   readonly threadOnHover: boolean;
   readonly mark: "for-you" | "open" | "linked" | "none";
   readonly day: string | null;
   readonly unreadLine: boolean;
+  readonly spaced: boolean;
+  readonly title: string | null;
 }
 
-interface StandaloneMessageParts extends MessageItemParts {
+interface StandaloneMessageParts extends Omit<MessageItemParts, "closed"> {
   readonly label: string;
 }
 

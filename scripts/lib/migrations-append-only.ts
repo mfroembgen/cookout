@@ -107,4 +107,4 @@ function migrationsInserted(sources: Sources): readonly string[] {
   return inserted(sources, base.entries, head.entries);
 }
 
-export { migrationsInserted };
+export { listEntries, migrationsInserted };

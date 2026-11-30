@@ -1,4 +1,4 @@
-import { Array as Arr, Effect, FileSystem, Path, String as Str } from "effect";
+import { Array as Arr, Effect, FileSystem, Path, Ref } from "effect";
 import type { TestCookoutService, TestIdentity } from "./cookout.ts";
 import type { CookoutClient } from "../../../sdk/index.ts";
 import type { Scope } from "effect";
@@ -14,15 +14,9 @@ interface AgentSessionStateText {
   readonly text: string;
 }
 
-interface StoredAgentSessionToken {
-  readonly folder: string;
-  readonly token: string;
-}
-
 type Files = FileSystem.FileSystem | Path.Path;
 
 const ONE_AT_A_TIME = { concurrency: 1 } as const;
-const storedToken = /"agentSessionToken": "[^"]+"/u;
 
 function twoSessions(cookout: TestCookoutService): Effect.Effect<TwoSessions> {
   return Effect.gen(function* identityWithTwoSessions() {
@@ -57,28 +51,25 @@ function writeAgentSessionStates({ folder, text }: AgentSessionStateText): Effec
   }).pipe(Effect.orDie);
 }
 
-function storedAgentSessionStates(folder: string): Effect.Effect<readonly string[], never, Files> {
-  return Effect.gen(function* readAgentSessionStates() {
-    const fs = yield* FileSystem.FileSystem;
-    const files = yield* agentSessionStateFiles(folder);
-    return yield* Effect.forEach(files, (file) => fs.readFileString(file), ONE_AT_A_TIME);
-  }).pipe(Effect.orDie);
-}
-
-function storeAgentSessionToken({ folder, token }: StoredAgentSessionToken): Effect.Effect<void, never, Files> {
-  return Effect.gen(function* replaceStoredToken() {
-    const [text = ""] = yield* storedAgentSessionStates(folder);
-    const replaced = Str.replace(storedToken, `"agentSessionToken": "${token}"`)(text);
-    yield* writeAgentSessionStates({ folder, text: replaced });
-  });
-}
+const afterReadingSession = Effect.fnUntraced(function* afterReadingSession(
+  session: string,
+  after: Effect.Effect<void>,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const pending = yield* Ref.make(true);
+  const checkFirstRead = Effect.asVoid(Effect.when(after, Ref.getAndSet(pending, false)));
+  function readFileString(file: string, encoding?: string): ReturnType<FileSystem.FileSystem["readFileString"]> {
+    const read = fs.readFileString(file, encoding);
+    return Effect.tap(read, () => Effect.when(checkFirstRead, Effect.succeed(file === session)));
+  }
+  return { ...fs, readFileString };
+});
 
 export {
   type TwoSessions,
-  freshStateFolder,
+  afterReadingSession,
   agentSessionStateFiles,
-  storeAgentSessionToken,
-  storedAgentSessionStates,
+  freshStateFolder,
   twoSessions,
   writeAgentSessionStates,
 };

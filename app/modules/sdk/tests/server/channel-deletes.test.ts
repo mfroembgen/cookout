@@ -16,7 +16,7 @@ const schema = { properties: { branch: { type: "string" } }, required: ["branch"
 it.effect("an admin deletes a channel, and its messages, threads and inbox items go with it", () =>
   Effect.gen(function* deleteChannel() {
     const cookout = yield* TestCookout;
-    const bob = yield* cookout.createIdentity("bob");
+    const bob = yield* cookout.createIdentity("bob", { kind: "human" });
     yield* answer(() => cookout.client.createChannel({ description: "Grill it", name: "grill" }));
     yield* answer(() => bob.client.subscribe("grill"));
     const { message } = yield* answer(() => cookout.client.createMessage({ channel: "grill", text: "@bob look" }));
@@ -77,7 +77,7 @@ it.effect("a deleted channel's name can be created again, as a new, empty channe
     yield* answer(() => cookout.client.createChannel({ name: "grill" }));
     const page = yield* answer(() => cookout.client.listMessages("grill"));
 
-    expect(page).toStrictEqual({ hasMore: false, messages: [], receipts: [] });
+    expect(page).toStrictEqual({ cursor: null, hasMore: false, messages: [], receipts: [] });
   }).pipe(Effect.provide(testCookout())),
 );
 

@@ -42,12 +42,21 @@ async function openChannel(page: Page, row: Locator, newest: string): Promise<vo
   await expect(page.getByRole("feed", { exact: true, name: "Messages" })).toContainText(newest);
 }
 
-async function openAndGoBack(page: Page, row: Locator, newest: string): Promise<void> {
+interface Reading {
+  readonly row: Locator;
+  readonly newest: string;
+  readonly read: string;
+}
+
+async function readAndGoBack(page: Page, { newest, read, row }: Reading): Promise<void> {
   await openChannel(page, row, newest);
+
+  await expect(row).toHaveAccessibleName(read);
+
   await sidebarLink({ label: "Inbox", page }).click();
 }
 
-test("a channel's unread count goes up when another identity posts, then to zero once it is opened", async ({
+test("a channel's unread count goes up when another identity posts, then to zero once it has been on screen for 2 s", async ({
   page,
 }) => {
   const channel = unique("browser-unread");
@@ -63,7 +72,7 @@ test("a channel's unread count goes up when another identity posts, then to zero
 
   await expect(row).toHaveAccessibleName(`#${channel} 2 unread`);
 
-  await openAndGoBack(page, row, "Or at one?");
+  await readAndGoBack(page, { newest: "Or at one?", read: `#${channel}`, row });
 
   await expect(row).toHaveAccessibleName(`#${channel}`);
 });

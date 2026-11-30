@@ -2,7 +2,7 @@ import type { CookoutClient, CreateIdentityRequest } from "../../../sdk/index.ts
 import type { Fixtures, PlaywrightTestArgs, PlaywrightTestOptions } from "@playwright/test";
 import { moveClockForward, testClient } from "../../../testing/index.ts";
 import type { Person } from "./people.ts";
-import { createdBy } from "./people.ts";
+import { credentialOf } from "./people.ts";
 import { startDevCookout } from "../../../../../scripts/lib/dev-cookout.ts";
 
 interface OwnCookout {
@@ -16,16 +16,20 @@ interface ClockFixtures {
   readonly ownCookout: OwnCookout;
 }
 
-const clockFixtures: Fixtures<ClockFixtures, object, PlaywrightTestArgs & PlaywrightTestOptions> = {
+interface ClockOptions {
+  readonly webFolder: string;
+}
+
+const clockFixtures: Fixtures<ClockFixtures & ClockOptions, object, PlaywrightTestArgs & PlaywrightTestOptions> = {
   baseURL: async ({ ownCookout }, provide) => {
     await provide(ownCookout.webUrl);
   },
-  ownCookout: async ({ request: _request }, provide) => {
-    const cookout = await startDevCookout({});
-    const { adminToken, clockUrl, webUrl } = cookout;
-    const admin = testClient({ token: adminToken, url: webUrl });
+  ownCookout: async ({ webFolder }, provide) => {
+    const cookout = await startDevCookout({ webFolder });
+    const { adminSession, clockUrl, webUrl } = cookout;
+    const admin = testClient({ token: adminSession, url: webUrl });
     async function newIdentity(request: CreateIdentityRequest): Promise<Person> {
-      const { token } = await createdBy({ by: admin, request });
+      const token = await credentialOf({ by: admin, request, url: webUrl });
       return { client: testClient({ token, url: webUrl }), token };
     }
     async function daysPass(days: number): Promise<void> {
@@ -37,6 +41,7 @@ const clockFixtures: Fixtures<ClockFixtures, object, PlaywrightTestArgs & Playwr
       await cookout.stop();
     }
   },
+  webFolder: ["", { option: true }],
 };
 
-export { type ClockFixtures, type OwnCookout, clockFixtures };
+export { type ClockFixtures, type ClockOptions, type OwnCookout, clockFixtures };

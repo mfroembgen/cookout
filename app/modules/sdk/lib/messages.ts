@@ -1,6 +1,13 @@
-import type { AttachmentCalls, ClosedThreadCalls, OpenThreadCalls, SearchCalls } from "../../messages/client.ts";
 import type {
+  AttachmentCalls,
+  ClosedThreadCalls,
+  DeletedMessageResponse,
   ListMessagesQuery,
+  MessageDeleteCalls,
+  OpenThreadCalls,
+  SearchCalls,
+} from "../../messages/client.ts";
+import type {
   ListMessagesResponse,
   MessageId,
   MessageResponse,
@@ -10,8 +17,17 @@ import type {
   TopLevelMessageResponse,
 } from "../../messages/index.ts";
 import { attachmentCalls, postBody } from "./attachments.ts";
-import { channelMessagesPath, closedPath, messagesPath, reactionPath, threadPath } from "../../messages/index.ts";
 import {
+  channelMessagesPath,
+  closedPath,
+  messagePath,
+  messagesPath,
+  reactionPath,
+  threadPath,
+  titlePath,
+} from "../../messages/index.ts";
+import {
+  isDeletedMessageResponse,
   isListMessagesResponse,
   isListOpenThreadsResponse,
   isMessageResponse,
@@ -26,7 +42,7 @@ import type { CreateMessageRequest } from "./attachments.ts";
 import { searchPath } from "../../search/index.ts";
 import { send } from "./request.ts";
 
-interface MessageCalls extends AttachmentCalls, ClosedThreadCalls, OpenThreadCalls, SearchCalls {
+interface MessageCalls extends AttachmentCalls, ClosedThreadCalls, MessageDeleteCalls, OpenThreadCalls, SearchCalls {
   readonly createMessage: (request: CreateMessageRequest) => Promise<MessageResponse>;
   readonly listMessages: (channel: string, query?: ListMessagesQuery) => Promise<ListMessagesResponse>;
   readonly getThread: (messageId: MessageId) => Promise<ThreadResponse>;
@@ -38,6 +54,34 @@ function closedCall(server: ClientConnection, method: "PUT" | "DELETE") {
   return async (messageId: MessageId): Promise<TopLevelMessageResponse> => {
     const params = { id: String(messageId) };
     const answer = await send(server, { isExpected: isTopLevelMessageResponse, method, params, path: closedPath });
+    return answer;
+  };
+}
+
+function titleCall(server: ClientConnection) {
+  return async (messageId: MessageId, title: string): Promise<TopLevelMessageResponse> => {
+    const params = { id: String(messageId) };
+    const body = { title };
+    const answer = await send(server, {
+      body,
+      isExpected: isTopLevelMessageResponse,
+      method: "PUT",
+      params,
+      path: titlePath,
+    });
+    return answer;
+  };
+}
+
+function deleteCall(server: ClientConnection) {
+  return async (messageId: MessageId): Promise<DeletedMessageResponse> => {
+    const params = { id: String(messageId) };
+    const answer = await send(server, {
+      isExpected: isDeletedMessageResponse,
+      method: "DELETE",
+      params,
+      path: messagePath,
+    });
     return answer;
   };
 }
@@ -68,18 +112,19 @@ function messageCalls(server: ClientConnection): MessageCalls {
       const posted = await send(server, { body, isExpected: isMessageResponse, method: "POST", path: messagesPath });
       return posted;
     },
+    deleteMessage: deleteCall(server),
     getThread: async (messageId) => {
       const params = { id: String(messageId) };
       const thread = await send(server, { isExpected: isThreadResponse, method: "GET", params, path: threadPath });
       return thread;
     },
-    listMessages: async (channel, { before, limit } = {}) => {
+    listMessages: async (channel, { before, cursor, limit, sort } = {}) => {
       const page = await send(server, {
         isExpected: isListMessagesResponse,
         method: "GET",
         params: { name: channel },
         path: channelMessagesPath,
-        query: { before, limit },
+        query: { before, cursor, limit, sort },
       });
       return page;
     },
@@ -103,12 +148,13 @@ function messageCalls(server: ClientConnection): MessageCalls {
       });
       return page;
     },
+    setThreadTitle: titleCall(server),
     unreact: reactionCall(server, "DELETE"),
   };
 }
 
+export type { ListMessagesQuery } from "../../messages/client.ts";
 export type {
-  ListMessagesQuery,
   ListMessagesResponse,
   MessageId,
   MessageResponse,

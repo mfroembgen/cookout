@@ -1,8 +1,9 @@
 import type { AgentJoinRequest, StorageUnavailable } from "../../../storage/server.ts";
-import { DateTime, Effect, Option } from "effect";
+import { DateTime, Effect, Option, Predicate } from "effect";
+import type { Identity, IdentityName } from "../../../identities/index.ts";
 import { defaultIdleSeconds, idleSecondsOf } from "./idle-expiry.ts";
 import type { AgentJoinRequestView } from "../../index.ts";
-import type { IdentityName } from "../../../identities/index.ts";
+import type { Duration } from "effect";
 import type { IsoTime } from "../../../time/index.ts";
 import type { On } from "./join.ts";
 import type { Refusal } from "../../../http/index.ts";
@@ -36,11 +37,33 @@ const defaults: Terms = { idleExpiry: defaultIdleExpiry, idleSeconds: defaultIdl
 
 const REQUEST_SECONDS = 600;
 
+const peopleWaitForBroughtInJoinRequests: Duration.Input = "3 minutes";
+
+interface Requested {
+  readonly agent: Identity;
+  readonly createdAt: IsoTime;
+}
+
+function peopleShownJoinRequestAt({ agent, createdAt }: Requested): IsoTime {
+  if (agent.kind !== "agent" || Predicate.isUndefined(agent.broughtInBy)) {
+    return createdAt;
+  }
+  return isoTimeOf(DateTime.addDuration(DateTime.makeUnsafe(createdAt), peopleWaitForBroughtInJoinRequests));
+}
+
 const agentJoinRequestNotFound: Refusal = {
   code: "agent_join_request_not_found",
   message:
     "There is no such agent join request: it expired, was collected, or never existed. Run `cookout join` again.",
   status: NOT_FOUND,
+};
+
+const FORBIDDEN = 403;
+
+const agentJoinRequestDenied: Refusal = {
+  code: "agent_join_request_denied",
+  message: "This agent join request was dismissed by someone who could approve it. Ask them before joining again.",
+  status: FORBIDDEN,
 };
 
 const now: Effect.Effect<IsoTime> = Effect.map(DateTime.now, isoTimeOf);
@@ -86,8 +109,22 @@ function lowered(asked: Terms) {
 }
 
 function viewOf({ creates, found, idleExpiry, joins, live }: Shown): AgentJoinRequestView {
-  const { agent, approved, expiresAt, host, userCode } = found;
-  const view = { approved, as: agent, creates, expiresAt, host, idleExpiry, joins, userCode };
+  const { agent, approved, clientIp, createdAt, expiresAt, host, userCode } = found;
+  const details = { createdAt, kind: "agent_join", where: host } as const;
+  let view: AgentJoinRequestView = {
+    ...details,
+    approved,
+    as: agent,
+    creates,
+    expiresAt,
+    host,
+    idleExpiry,
+    joins,
+    userCode,
+  };
+  if (Predicate.isString(clientIp)) {
+    view = { ...view, clientIp };
+  }
   return Option.match(live, {
     onNone: () => view,
     onSome: (liveSessionExpiresAt) => ({ ...view, liveSessionExpiresAt }),
@@ -113,4 +150,17 @@ function liveRequest({ storage }: On) {
     );
 }
 
-export { type Terms, agentJoinRequestNotFound, lifetime, liveExpiryOf, liveRequest, lowered, now, termsAsked, viewOf };
+export {
+  type Lifetime,
+  type Terms,
+  agentJoinRequestDenied,
+  agentJoinRequestNotFound,
+  lifetime,
+  liveExpiryOf,
+  liveRequest,
+  lowered,
+  now,
+  peopleShownJoinRequestAt,
+  termsAsked,
+  viewOf,
+};

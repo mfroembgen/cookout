@@ -1,6 +1,6 @@
 import { adminClient, newIdentity } from "./people.ts";
-import { alertSaying, inPane, sidebarLink } from "./regions.ts";
 import { test as base, expect } from "@playwright/test";
+import { inPane, sidebarLink } from "./regions.ts";
 import { logIn, sessionTokenOf } from "./login.ts";
 import { probeFixtures } from "./probe.ts";
 import { testClient } from "../../../testing/index.ts";
@@ -8,7 +8,9 @@ import { unique } from "./names.ts";
 
 const test = base.extend(probeFixtures);
 
-test("a human logs in with their token, sees the channel list and opens a channel", async ({ page }) => {
+const APPROVE = "💻 Approve from another device";
+
+test("a logged-in person sees the channel list and opens a channel", async ({ page }) => {
   await adminClient().createChannel({ description: "Where the browser test lands.", name: unique("browser-lobby") });
   await adminClient().createMessage({ channel: unique("browser-lobby"), text: "Welcome in" });
 
@@ -35,15 +37,7 @@ test("the session cookie keeps a human logged in across a reload", async ({ page
   await expect(sidebarLink({ label: `#${unique("browser-reload")}`, page })).toBeVisible();
 });
 
-test("an agent's token is refused, and the login form stays", async ({ page }) => {
-  const { token } = await newIdentity({ kind: "agent", name: unique("browser-agent") });
-  await logIn({ page, token });
-
-  await expect(alertSaying({ page, start: "Couldn't log in" })).toHaveText(/^Couldn't log in \(human_only\)/u);
-  await expect(page.getByRole("form", { exact: true, name: "Log in" })).toBeVisible();
-});
-
-test("a human logs out from Settings by keyboard, lands on the login form, and the old session stays ended", async ({
+test("a human logs out from Settings by keyboard, lands on the login page's Approve from another device, and the old session stays ended", async ({
   page,
 }) => {
   const { token } = await newIdentity({ kind: "human", name: unique("browser-leaver") });
@@ -53,11 +47,11 @@ test("a human logs out from Settings by keyboard, lands on the login form, and t
   const sessionToken = await sessionTokenOf(page);
   await page.keyboard.press("Enter");
 
-  await expect(page.getByLabel("Token", { exact: true })).toBeFocused();
+  await expect(inPane(page).getByRole("button", { exact: true, name: APPROVE })).toBeFocused();
 
   await page.reload();
 
-  await expect(page.getByRole("form", { exact: true, name: "Log in" })).toBeVisible();
+  await expect(inPane(page).getByRole("button", { exact: true, name: APPROVE })).toBeVisible();
   await expect(testClient({ token: sessionToken }).whoami()).rejects.toMatchObject({
     code: "token_unknown",
   });

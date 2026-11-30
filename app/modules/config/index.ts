@@ -145,7 +145,10 @@ export function harnessIn(env: Environment): { readonly harness?: string } {
   return aiHarnessIn(env);
 }
 
-/** The ID a harness gives its session, shared by the session's subagents, such as `CLAUDE_CODE_SESSION_ID`. */
+/**
+ * The ID `cookout join` uses for a session: `CLAUDE_CODE_SESSION_ID` in Claude Code or `CODEX_THREAD_ID` in Codex.
+ * Claude Code subagents share their parent's ID.
+ */
 export type HarnessSessionId = string & { readonly [brand]: "HarnessSessionId" };
 
 /** A harness session: the tool that runs the process, and its session ID if the tool gives one. */
@@ -156,8 +159,8 @@ export interface HarnessSession {
 
 /**
  * The harness session `env` shows runs the process, whatever `COOKOUT_ALLOW_HUMAN` says: the tool `harnessIn`
- * names, and the session ID from the tool's own variable (`CLAUDE_CODE_SESSION_ID` for Claude Code, whose subagents
- * share their parent's), which `cookout join` keys its agent session by (mattpocock/cookout#116).
+ * names, and the session ID from its own variable, which `cookout join` keys its agent session by
+ * (mattpocock/cookout#116).
  * @param env Where the markers are read from.
  * @returns The tool and its session ID, or nothing outside a harness.
  */

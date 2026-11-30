@@ -57,7 +57,7 @@ async function openedThenRevoked(name: string, channel: string): Promise<() => v
   await channelWith(channel, "Earlier");
   const close = openAt({ client: poster.client, hash: `#/channels/${channel}` });
   await shownMessages();
-  await poster.rotateToken();
+  await poster.revokeCredential();
   return close;
 }
 
@@ -97,7 +97,7 @@ it("a refused post says so and keeps its text in the box", { timeout: 5000 }, as
   const alert = await alertSaying("Couldn't post the message");
 
   expect([alert.textContent, await shownMessages(), screen.queryByDisplayValue("Too late")]).toStrictEqual([
-    expect.stringMatching(/^Couldn't post the message \(token_revoked\)/u),
+    expect.stringMatching(/^Couldn't post the message \(token_unknown\)/u),
     ["adminEarlier"],
     screen.getByLabelText("Message"),
   ]);

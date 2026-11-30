@@ -1,12 +1,17 @@
 import { Array as Arr, Effect, String as Str } from "effect";
 import type { BinNeeds, BinResult, BinRun } from "./bin.ts";
-import type { IdentityWithTokenResponse, MessageId } from "@ai-hero/cookout/sdk";
+import type { Identity, MessageId } from "@ai-hero/cookout/sdk";
 import { freshStateFolder, postedMessageId } from "./bin.ts";
 import type { FileSystem } from "effect";
 
 type SessionNeeds = BinNeeds | FileSystem.FileSystem;
 
 type RunCookout = (...args: readonly string[]) => Effect.Effect<BinResult, never, SessionNeeds>;
+
+interface CreatedIdentity {
+  readonly identity: Identity;
+  readonly token: string;
+}
 
 interface Session {
   readonly name: string;
@@ -19,7 +24,7 @@ type JoinAgent = (name: string, url?: string) => Effect.Effect<Session, never, S
 
 interface Joining {
   readonly url: string;
-  readonly createAgent: (name: string) => Effect.Effect<IdentityWithTokenResponse>;
+  readonly createAgent: (name: string) => Effect.Effect<CreatedIdentity>;
   readonly runCookout: (run: BinRun) => Effect.Effect<BinResult, never, BinNeeds>;
 }
 
@@ -78,6 +83,7 @@ function watchOutput({ stdout }: BinResult): WatchOutput {
 }
 
 export {
+  type CreatedIdentity,
   type JoinAgent,
   type RunCookout,
   type Session,

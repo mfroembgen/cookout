@@ -10,6 +10,7 @@ import { createCookoutClient } from "../../sdk/index.ts";
 import { createLive } from "../../live/index.ts";
 import { createTestAgent } from "../../testing/index.ts";
 import { handLive } from "../../testing/web.ts";
+import { sessionFromLoginLink } from "../../../../scripts/lib/login-link-session.ts";
 import { webTestCookout } from "../../../../scripts/web-test-server.ts";
 
 interface Watching {
@@ -17,11 +18,11 @@ interface Watching {
   readonly hand: HandLive;
 }
 
-const TWO = 2;
+const THREE = 3;
 
 const SHOWN = [
   "channels",
-  "commands",
+  "webhookCommands",
   "identities",
   "inbox",
   "presence",
@@ -37,7 +38,8 @@ function clientOf(token: string): CookoutClient {
 
 async function boardFor(name: string): Promise<Board> {
   const parent = await postedIn(name);
-  const { identity, token } = await adminClient().createIdentity({ kind: "human", name: `${name}-bob` });
+  const { identity, loginLink } = await adminClient().createIdentity({ kind: "human", name: `${name}-bob` });
+  const token = await sessionFromLoginLink({ link: loginLink.link, url: webTestCookout().url });
   const reader = clientOf(token);
   await reader.subscribe(name);
   const { message } = await reader.createMessage({ channel: name, replyTo: parent.id, text: "Mine." });
@@ -60,7 +62,7 @@ function watching(board: Board): Watching {
     shown(store.subscribeShowing(slice)(vi.fn<() => void>()));
   }
   shown(store.channelPages.subscribeShowing(board.channel)(vi.fn<() => void>()));
-  shown(store.threads.subscribeShowing({ channel: board.channel, id: board.parent.id }, true)(vi.fn<() => void>()));
+  shown(store.threads.subscribeShowing({ channel: board.channel, id: board.parent.id })(vi.fn<() => void>()));
   shown(store.subscribeShowingSessions(board.agentName)(vi.fn<() => void>()));
   return { hand, store };
 }
@@ -168,7 +170,7 @@ it("an inbox item the server replays after a resume, already held, changes nothi
   const after = caught.store.snapshot();
 
   expect([replayed.length, inboxOf(after) === inboxOf(held), earlierOf(after) === earlierOf(held)]).toStrictEqual([
-    TWO,
+    THREE,
     true,
     true,
   ]);

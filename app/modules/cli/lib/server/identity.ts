@@ -1,11 +1,17 @@
 import { Argument, Command, Flag } from "effect/cli";
-import type { CreateIdentityRequest, IdentityResponse, IdentityWithTokenResponse } from "../../../identities/index.ts";
+import type {
+  CreateIdentityRequest,
+  IdentityResponse,
+  IdentityWithLoginLinkResponse,
+} from "../../../identities/index.ts";
 import { Effect, Option } from "effect";
 import { answer, answered } from "./output.ts";
 import { deactivation, identitiesAnswer, identityAnswer } from "./handles.ts";
 import type { CallFailure } from "./adapters/sdk.ts";
 import { callServer } from "./adapters/sdk.ts";
+import { identityFeederCommand } from "./identity-feeder.ts";
 import { identityKinds } from "../../../identities/index.ts";
+import { identitySessionsCommand } from "./identity-sessions.ts";
 import { identityTriggerCommand } from "./identity-trigger.ts";
 import { isDeactivationOfferId } from "../../../inbox/index.ts";
 
@@ -18,7 +24,7 @@ const agentDisplayNameMissing: CallFailure = {
 
 function created(
   request: CreateIdentityRequest,
-): ReturnType<typeof callServer<IdentityResponse | IdentityWithTokenResponse>> {
+): ReturnType<typeof callServer<IdentityResponse | IdentityWithLoginLinkResponse>> {
   const { kind, ...agent } = request;
   return Effect.gen(function* createAsCaller() {
     const { identity } = yield* callServer((client) => client.whoami());
@@ -66,7 +72,7 @@ const identityCreateCommand = Command.make(
   },
 ).pipe(
   Command.withDescription(
-    "Create an identity. Any human creates agents it owns, and its token is shown this once; only an admin creates humans. An agent creates agents for its owner, brought in by it, with no token: the new agent joins with `cookout join --as`, which you approve.",
+    "Create an identity. Only an admin creates humans, who get no token: their one-time login link (15 minutes) is shown this once. Any human creates agents it owns, with no token: make it a key with `cookout agent-key create`, or it joins with `cookout join --as`. An agent creates agents for its owner, brought in by it, which join with `cookout join --as`, which you approve.",
   ),
 );
 
@@ -90,14 +96,6 @@ const identityListCommand = Command.make(
   ),
 );
 
-const identityRotateCommand = Command.make("rotate", { name: identityName }, ({ name }) =>
-  answer((client) => client.rotateToken(name)),
-).pipe(
-  Command.withDescription(
-    "Issue a new token for an agent you own, or (admin) any identity. The old one stops working at once.",
-  ),
-);
-
 const identityDeactivateCommand = Command.make("deactivate", { name: identityName }, ({ name }) =>
   answered(deactivation(name)),
 ).pipe(
@@ -118,7 +116,7 @@ const identityReactivateCommand = Command.make("reactivate", { name: identityNam
   answer((client) => client.reactivateIdentity(name)),
 ).pipe(
   Command.withDescription(
-    "Reactivate a deactivated identity (admin, or a human for their own agents). A fresh token is shown this once.",
+    "Reactivate a deactivated identity (admin, or a human for their own agents). No token is shown: a person logs in again with a login link an admin sends from their profile, and an agent's owner makes it a key with cookout agent-key create.",
   ),
 );
 
@@ -137,28 +135,6 @@ const identityAdminCommand = Command.make(
 ).pipe(Command.withDescription("Make a human an admin, or remove admin with --remove (admin only)."));
 
 const agentName = Argument.String("agent").pipe(Argument.withDescription("The agent's name."));
-
-const identitySessionsCommand = Command.make(
-  "sessions",
-  {
-    agent: agentName,
-    revoke: Flag.Boolean("revoke").pipe(
-      Flag.withDefault(false),
-      Flag.withDescription("Revoke its live agent session token: the session's next request is refused."),
-    ),
-  },
-  ({ agent, revoke }) => {
-    if (revoke) {
-      return answer((client) => client.revokeAgentSession(agent));
-    }
-    return answer((client) => client.listAgentSessions(agent));
-  },
-).pipe(
-  Command.withDescription(
-    "List an agent's live agent session (issued, last used, expiry, host), or revoke it with --revoke. Owner or " +
-      "admin; --revoke also the agent that brought it in.",
-  ),
-);
 
 const identityTransferCommand = Command.make(
   "transfer",
@@ -232,17 +208,17 @@ const identityGetCommand = Command.make("get", { name: identityName }, ({ name }
 
 const identityCommand = Command.make("identity").pipe(
   Command.withDescription(
-    "Create, list, get, rotate, deactivate, reactivate and delete identities, make or remove admins, set display names and agents' descriptions, and manage agents' sessions, owners and trigger URLs.",
+    "Create, list, get, deactivate, reactivate and delete identities, make or remove admins and feeders, set display names and agents' descriptions, and manage agents' sessions, owners and trigger URLs.",
   ),
   Command.withSubcommands([
     identityCreateCommand,
     identityListCommand,
     identityGetCommand,
-    identityRotateCommand,
     identityDeactivateCommand,
     identityReactivateCommand,
     identityDeleteCommand,
     identityAdminCommand,
+    identityFeederCommand,
     identityDisplayNameCommand,
     identityDescribeCommand,
     identitySessionsCommand,
@@ -269,3 +245,4 @@ const keepCommand = Command.make("keep", { id: offerIdArgument }, ({ id }) =>
 export { identityCommand, keepCommand };
 
 export { avatarCommand } from "./avatar.ts";
+export { agentKeyCommand } from "./agent-key.ts";

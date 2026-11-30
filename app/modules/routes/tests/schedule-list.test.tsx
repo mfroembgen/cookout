@@ -2,9 +2,9 @@ import {
   LIST,
   buttonsOf,
   channelMade,
-  linesOf,
-  listDialog,
   listOpened,
+  listPage,
+  listedLines,
   made,
   pressedIn,
   rowOf,
@@ -14,9 +14,12 @@ import { expect, it } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { CookoutClient } from "../../sdk/index.ts";
 import { createTestAgent } from "../../testing/index.ts";
+import { inPane } from "./regions.ts";
+import { openAt } from "./render.tsx";
 
 const EDIT = "Edit a scheduled message";
 const CONTROLS = ["Pause", "Edit", "Delete"] as const;
+const LONG = 12;
 
 async function deactivatedMaker(channel: string): Promise<void> {
   const maker = await newIdentity({ kind: "human", name: `${channel}-maker` });
@@ -39,7 +42,7 @@ async function fieldsBoard(channel: string): Promise<void> {
   await deactivatedMaker(channel);
 }
 
-it("the channel menu's Scheduled messages lists the channel's schedules with their timing, zone, next run, creator and state", {
+it("the channel menu's Scheduled messages lists the channel's schedules, soonest next run first and paused ones last, each led by its timing", {
   timeout: 10_000,
 }, async () => {
   expect.hasAssertions();
@@ -47,58 +50,90 @@ it("the channel menu's Scheduled messages lists the channel's schedules with the
   const channel = "web-schedule-list-fields";
   await fieldsBoard(channel);
   const close = await listOpened({ channel, client: adminClient() });
-  const shown = await Promise.all(
-    ["Standup", "Deploy window", "Invoices", "Midsummer", "Their standup"].map(async (text) => {
-      const lines = await linesOf(text);
-      return lines;
-    }),
-  );
+  await rowOf("Their standup");
+  const heading = screen.getByRole("heading", { level: 1 });
+  const description = screen.getByText(`Messages that post into #${channel} on a schedule.`);
 
-  expect(shown).toStrictEqual([
+  expect([
+    globalThis.location.hash,
+    heading.textContent,
+    description.textContent,
+    await listedLines(channel),
+  ]).toStrictEqual([
+    `#/channels/${channel}/schedules`,
+    `Scheduled messages in #${channel}`,
+    `Messages that post into #${channel} on a schedule.`,
     [
-      "Standup",
-      "Weekdays at 09:00 (0 9 * * 1-5)",
-      expect.stringMatching(/^Next run \w{3}, .+, 09:00 · UTC$/u),
-      "Created by @admin",
-    ],
-    [
-      "Deploy window",
-      "Once, at Mon, 1 Jun 2099, 09:30",
-      "Next run Mon, 1 Jun 2099, 09:30 · Europe/London",
-      "Created by @admin",
-    ],
-    ["Invoices", "On day 1 of every month at 08:15 (15 8 1 * *)", "No next run · UTC", "Created by @admin", "Paused"],
-    [
-      "Midsummer",
-      "Cron 0 9 21 6 *",
-      expect.stringMatching(/^Next run \w{3}, 21 Jun \d{4}, 09:00 · UTC$/u),
-      "Created by @admin",
-    ],
-    [
-      "Their standup",
-      "Every day at 09:00 (0 9 * * *)",
-      "No next run · UTC",
-      `Created by @${channel}-maker`,
-      "Paused: its creator was deactivated",
+      ["Weekdays · 09:00", "Standup", expect.stringMatching(/^Next \w{3} \d{1,2} \w{3}, 09:00 UTC · by @admin$/u)],
+      ["Cron 0 9 21 6 *", "Midsummer", expect.stringMatching(/^Next \w{3} 21 Jun, 09:00 UTC · by @admin$/u)],
+      ["Once · Mon, 1 Jun 2099, 09:30", "Deploy window", "Next Mon 1 Jun, 09:30 Europe/London · by @admin"],
+      ["Paused · Day 1 of each month · 08:15", "Invoices", "No next run · UTC · by @admin"],
+      [
+        "Paused: its creator was deactivated · Every day · 09:00",
+        "Their standup",
+        `No next run · UTC · by @${channel}-maker`,
+      ],
     ],
   ]);
 
   close();
 });
 
-it("a channel with nothing scheduled says so, and Close shuts the list", { timeout: 10_000 }, async () => {
+it("a schedule's text shows as a message does, clamped to two lines with the whole text as its tooltip", {
+  timeout: 10_000,
+}, async () => {
+  expect.hasAssertions();
+
+  const channel = "web-schedule-list-text";
+  await channelMade(channel);
+  const text = `Morning **all**, @admin: ${"the standup notes are in the doc. ".repeat(LONG).trimEnd()}`;
+  await made({ by: adminClient(), channel, text });
+  const close = await listOpened({ channel, client: adminClient() });
+  const shown = await within(listPage()).findByTitle(text);
+
+  expect([
+    shown.classList.contains("line-clamp-2"),
+    within(shown).getByText("all").tagName,
+    within(shown).getByRole("link", { name: "@admin" }).getAttribute("href"),
+  ]).toStrictEqual([true, "STRONG", expect.stringMatching(/admin$/u)]);
+
+  close();
+});
+
+it("a channel with nothing scheduled says so, and Back goes back to the channel", { timeout: 10_000 }, async () => {
   expect.hasAssertions();
 
   const channel = "web-schedule-list-empty";
   await channelMade(channel);
   const close = await listOpened({ channel, client: adminClient() });
-  const said = await within(listDialog()).findByText(`Nothing is scheduled in #${channel}.`);
-  fireEvent.click(within(listDialog()).getByRole("button", { name: "Close" }));
-  await waitFor(() => {
-    expect(screen.queryByRole("dialog", { name: LIST })).toBeNull();
-  });
+  const said = await within(listPage()).findByText(`Nothing is scheduled in #${channel}.`);
+  fireEvent.click(inPane().getByRole("link", { name: `Back to #${channel}` }));
+  await screen.findByRole("form", { name: "Post to the channel" });
 
-  expect(said.textContent).toBe(`Nothing is scheduled in #${channel}.`);
+  expect([
+    said.textContent,
+    globalThis.location.hash,
+    screen.queryByRole("region", { name: `${LIST} in #${channel}` }),
+  ]).toStrictEqual([`Nothing is scheduled in #${channel}.`, `#/channels/${channel}`, null]);
+
+  close();
+});
+
+it("the Scheduled messages page opens from its own address, as a shared or reloaded link does", {
+  timeout: 10_000,
+}, async () => {
+  expect.hasAssertions();
+
+  const channel = "web-schedule-list-address";
+  await channelMade(channel);
+  await made({ by: adminClient(), channel, text: "Standup" });
+  const close = openAt({ client: adminClient(), hash: `#/channels/${channel}/schedules` });
+  const row = await rowOf("Standup");
+
+  expect([screen.getByRole("heading", { level: 1 }).textContent, row.getAttribute("aria-current")]).toStrictEqual([
+    `Scheduled messages in #${channel}`,
+    "false",
+  ]);
 
   close();
 });
@@ -182,7 +217,7 @@ async function deleted(text: string, channel: string): Promise<string | null> {
   await pressedIn({ button: "Delete", text });
   const confirming = await screen.findByRole("alertdialog", { name: "Delete this scheduled message?" });
   fireEvent.click(within(confirming).getByRole("button", { name: "Delete" }));
-  const said = await waitFor(() => within(listDialog()).getByText(`Nothing is scheduled in #${channel}.`));
+  const said = await waitFor(() => within(listPage()).getByText(`Nothing is scheduled in #${channel}.`));
   return said.textContent;
 }
 
@@ -215,6 +250,20 @@ it("its creator pauses, resumes, edits (in the composer's dialog, filled in) and
     [{ cron: "30 9 * * 1", text: "Retro, in the big room" }],
     `Nothing is scheduled in #${channel}.`,
   ]);
+
+  close();
+});
+
+it("a schedule's actions are quiet buttons, with Delete in the destructive tone", { timeout: 10_000 }, async () => {
+  expect.hasAssertions();
+
+  const channel = "web-schedule-list-tones";
+  const client = await retroBy(channel);
+  const close = await listOpened({ channel, client });
+  const row = await rowOf("Retro");
+  const tones = CONTROLS.map((name) => within(row).getByRole("button", { name }).dataset["tone"]);
+
+  expect(tones).toStrictEqual(["quiet", "quiet", "destructive"]);
 
   close();
 });

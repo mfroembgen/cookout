@@ -172,12 +172,14 @@ test("+ on a focused message says Reaction added, and again says Reaction remove
 });
 
 const MENU_KEYS = [
-  ["Reply", "r", "r"],
-  ["Open thread", "ArrowRight t Enter", "→ or t or Enter"],
+  ["Reply", "ArrowRight Enter r", "→ or Enter or r"],
+  ["Open thread", "t", "t"],
   ["React with 👍", "+", "+"],
   ["React with 👎", "-", "-"],
   ["Mark unread", "Alt+Enter", "Alt+Enter"],
   ["Copy link", "l", "l"],
+  ["Copy text", "c", "c"],
+  ["Add title", "e", "e"],
   ["Close", "x", "x"],
 ] as const;
 
@@ -191,7 +193,7 @@ async function menuOpenOn(page: Page): Promise<Locator> {
   return menu;
 }
 
-test("the message menu has Copy link, and every choice shows its key", async ({ page }) => {
+test("the message menu has Copy link, Copy text and Add title, and every choice shows its key", async ({ page }) => {
   const thread = await posted(unique("browser-message-action-keys-menu"));
   await openedAt(page, thread);
   const menu = await menuOpenOn(page);

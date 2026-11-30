@@ -1,8 +1,10 @@
-import { Array as Arr, Deferred, Duration, Effect, Fiber } from "effect";
-import type { CliResult, CommandLineNeeds } from "./cli.ts";
+import { Array as Arr, Deferred, Duration, Effect, Fiber, Option, String as Str } from "effect";
+import type { CliResult, CommandLineNeeds } from "./command-line.ts";
 import type { Console, Scope } from "effect";
 import { TestClock, TestConsole } from "effect/testing";
-import { cliResult, exitCodeAfter, exitCodeOf, verbLayers } from "./cli.ts";
+import { cliResult, exitCodeAfter, exitCodeOf, verbLayers } from "./command-line.ts";
+import type { CookoutClient } from "../../../sdk/index.ts";
+import { isUserCode } from "../../../logins/index.ts";
 import { runCookout as runCommandLine } from "../../../cli/server.ts";
 
 interface RunWhile<During, DuringNeeds> {
@@ -65,4 +67,33 @@ function runCookoutWhile<During, DuringNeeds>(
   });
 }
 
-export { runCookoutWhile };
+interface CliLogIn {
+  readonly approver: { readonly client: CookoutClient };
+  readonly args?: readonly string[];
+  readonly env: Readonly<Record<string, string>>;
+}
+
+const LOGIN_POLL_SECONDS = 2;
+
+function userCodeIn(prompt: string): Option.Option<string> {
+  return Arr.findFirst(Str.split(prompt, /[\s,]+/u), isUserCode);
+}
+
+function cliLogIn({
+  approver,
+  args = [],
+  env,
+}: CliLogIn): Effect.Effect<CliResult, never, CommandLineNeeds | Scope.Scope> {
+  return runCookoutWhile({
+    args: ["login", ...args],
+    env,
+    tickSeconds: LOGIN_POLL_SECONDS,
+    whileRunning: (prompt) =>
+      Option.match(userCodeIn(prompt), {
+        onNone: () => Effect.void,
+        onSome: (code) => Effect.asVoid(Effect.promise(() => approver.client.approveLogin(code))),
+      }),
+  });
+}
+
+export { cliLogIn, runCookoutWhile };

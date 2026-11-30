@@ -35,13 +35,13 @@ it.effect(
       expect(Arr.map(exits, (exit) => outcome(exit))).toStrictEqual([
         `${prefix}-caller`,
         new Error(
-          "example isn't an identity this e2e run created (e2e-00000000-…): a test may deactivate, delete or rotate only its own.",
+          "example isn't an identity this e2e run created (e2e-00000000-…): a test may deactivate or delete only its own.",
         ),
         new Error(
-          "e2e-zzzzzzzz-caller isn't an identity this e2e run created (e2e-00000000-…): a test may deactivate, delete or rotate only its own.",
+          "e2e-zzzzzzzz-caller isn't an identity this e2e run created (e2e-00000000-…): a test may deactivate or delete only its own.",
         ),
         new Error(
-          "e2e-00000000 isn't an identity this e2e run created (e2e-00000000-…): a test may deactivate, delete or rotate only its own.",
+          "e2e-00000000 isn't an identity this e2e run created (e2e-00000000-…): a test may deactivate or delete only its own.",
         ),
       ]);
     }),

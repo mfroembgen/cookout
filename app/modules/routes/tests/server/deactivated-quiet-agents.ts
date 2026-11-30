@@ -21,6 +21,14 @@ function quietFor(wait: "1 hour" | "2159 hours"): Effect.Effect<void> {
   return Effect.andThen(Effect.andThen(settled, TestClock.adjust(wait)), settled);
 }
 
+function quietWhileOwnerReads(owner: CookoutClient): Effect.Effect<void> {
+  return Effect.gen(function* stayLoggedIn() {
+    yield* quietFor("2159 hours");
+    yield* answer(() => owner.whoami());
+    yield* quietFor("1 hour");
+  });
+}
+
 function inboxOpenFor(client: CookoutClient): Effect.Effect<void, never, Scope.Scope> {
   return Effect.gen(function* openInbox() {
     const { live, stream } = watched(client);
@@ -106,7 +114,7 @@ export {
   clickInForYou,
   deactivatedLiveIn,
   inboxCounts,
-  quietFor,
+  quietWhileOwnerReads,
   readOldest,
   rowsIn,
   settled,

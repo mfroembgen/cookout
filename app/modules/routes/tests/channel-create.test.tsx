@@ -109,7 +109,7 @@ it("a channel created from the sidebar opens with its Subscribe toggle on", { ti
   const toggle = await inPane().findByRole("button", { name: "Subscribed", pressed: true });
   const { channels } = await client.listSubscribedChannels();
 
-  expect([toggle.textContent, channels.some(({ name }) => name === "web-create-subscribed")]).toStrictEqual([
+  expect([toggle.title, channels.some(({ name }) => name === "web-create-subscribed")]).toStrictEqual([
     "Subscribed",
     true,
   ]);
@@ -123,9 +123,9 @@ it("subscribing or unsubscribing in another session flips the open channel's tog
   const { client, close } = await openLiveChannel("web-create-other-tab");
 
   await client.subscribe("web-create-other-tab");
-  const { textContent: on } = await inPane().findByRole("button", { name: "Subscribed", pressed: true });
+  const { title: on } = await inPane().findByRole("button", { name: "Subscribed", pressed: true });
   await client.unsubscribe("web-create-other-tab");
-  const { textContent: off } = await inPane().findByRole("button", { name: "Subscribe", pressed: false });
+  const { title: off } = await inPane().findByRole("button", { name: "Subscribe", pressed: false });
 
   expect([on, off]).toStrictEqual(["Subscribed", "Subscribe"]);
 

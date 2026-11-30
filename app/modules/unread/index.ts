@@ -36,7 +36,8 @@
  * line sits above the first message after it, kept while the view is open.
  * A closed thread's items stay in `items`, listed and counted like any other;
  * `thread` events keep each item's `parent` current, so its `closedAt` follows
- * a close or reopen live. `channel-deleted` takes the channel's items, Earlier rows and Nudges out.
+ * a close or reopen live. `channel-deleted` takes the channel's items, Earlier rows and Nudges out, and
+ * `message-deleted` the deleted message's (or, for a top-level message, its whole thread's), so the counts drop.
  * `markChannelRead` acks one channel's items, the newest in its top-level messages and in each of its threads
  * (`POST /v1/ack`), and drops the items the read positions it moved cover, as `markAllRead` does; `markChannel` holds
  * why the last one failed, with its channel, until the next one starts.
@@ -69,9 +70,7 @@
  * same way: the unread ones, from the inbox and each `deactivated-quiet-agent` event, join the loaded state beside the
  * items, and its own snapshot lists them all for the Earlier list. One turns read when it is marked read
  * (`POST /v1/inbox/deactivated-quiet-agents/:id/read`), with `markAllRead`, and live when its event says so, as when
- * the agent is reactivated in any session. `hold` keeps one in For you even once it is read, as Reactivate in its row
- * does once it succeeds and the fresh token shows (never after a refused one, #278), until `release` (Done): the loaded state lists it under `heldDeactivatedQuietAgents`,
- * uncounted, and its own snapshot names it in `held`, so Earlier leaves it out (#277). Only the store holding it keeps it.
+ * the agent is reactivated in any session.
  * `createReading` makes the `reading` store, beside the unread store: the Inbox's read rule, as Slack's (Matt, Inbox grilling
  * on the board, 2026-11-23), so a glance, a misclick or keys moving past a row read nothing.
  * `reader(key, sources)` is the reader of one selected conversation, the same
@@ -153,7 +152,10 @@ export interface Unread {
   readonly deactivationOffers: DeactivationOffers;
   /** Every Inbox entry of the caller's about a deactivated quiet agent, read or not, newest first, and marking one read. */
   readonly deactivatedQuietAgents: DeactivatedQuietAgents;
-  /** Approve on a pending Agent join request, and why the last Approve of each was refused: a store of its own. */
+  /**
+   * Approve, Replace (approve with `force`) and Dismiss on a pending Agent join request, and why the last of each was
+   * refused: a store of its own.
+   */
   readonly agentJoinRequests: AgentJoinRequests;
 }
 

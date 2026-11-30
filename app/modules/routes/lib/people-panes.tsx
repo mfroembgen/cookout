@@ -1,11 +1,11 @@
 import { PeopleView, ProfileView } from "../../views/index.tsx";
+import { hrefOf, pageOf } from "../../paths/index.ts";
 import type { Composer } from "../../composer/index.ts";
 import type { IdentityName } from "../../sdk/index.ts";
 import type { Keymap } from "../../keymap/index.ts";
 import type { Layout } from "../../layout/index.ts";
 import type { ReactNode } from "react";
 import type { Route } from "../../paths/index.ts";
-import { hrefOf } from "../../paths/index.ts";
 
 interface PeoplePanesProps {
   readonly composer: Composer;
@@ -25,6 +25,7 @@ function openOf(route: PeoplePanesProps["route"]): IdentityName | null {
 export function PeoplePanes(props: PeoplePanesProps): ReactNode {
   const { composer, route } = props;
   const open = openOf(route);
+  const page = pageOf(route);
   return (
     <>
       <PeopleView
@@ -33,10 +34,11 @@ export function PeoplePanes(props: PeoplePanesProps): ReactNode {
         layout={props.layout}
         me={props.me}
         open={open}
+        page={page}
       />
       {open !== null && (
         <ProfileView
-          closeHref={hrefOf({ name: "people" })}
+          closeHref={hrefOf({ name: "people", page })}
           composer={composer}
           keymap={props.keymap}
           me={props.me}

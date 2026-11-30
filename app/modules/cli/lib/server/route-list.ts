@@ -15,12 +15,11 @@ import {
   descriptionRoutes,
   displayNameRoutes,
   displayNamesLayer,
+  feederRoutes,
   identitiesLayer,
   identityChangesLayer,
   identityRoutes,
   openIdentityRoutes,
-  signInLayer,
-  signInRoutes,
   transferRoutes,
 } from "../../../identities/server.ts";
 import { channelRoutes, channelsLayer } from "../../../channels/server.ts";
@@ -46,8 +45,6 @@ import {
   webhookCommandsLayer,
 } from "../../../webhook-commands/server.ts";
 import { Layer } from "effect";
-import type { OidcSettings } from "../../../identities/server.ts";
-import type { Option } from "effect";
 import type { Route } from "../../../http/server.ts";
 
 type NeedsOf<Routes> = Routes extends readonly Route<infer Needs>[] ? Needs : never;
@@ -66,10 +63,7 @@ type RouteNeeds =
   | NeedsOf<typeof webhookCommandRoutes>
   | NeedsOf<typeof scheduledMessageRoutes>;
 
-type OpenNeeds =
-  | NeedsOf<typeof openIdentityRoutes>
-  | NeedsOf<typeof openJoinRequestRoutes>
-  | NeedsOf<ReturnType<typeof signInRoutes>>;
+type OpenNeeds = NeedsOf<typeof openIdentityRoutes> | NeedsOf<typeof openJoinRequestRoutes>;
 
 export const routes: readonly Route<RouteNeeds>[] = [
   ...identityRoutes,
@@ -77,6 +71,7 @@ export const routes: readonly Route<RouteNeeds>[] = [
   ...descriptionRoutes,
   ...avatarRoutes,
   ...transferRoutes,
+  ...feederRoutes,
   ...deactivationRoutes,
   ...deletionRoutes,
   ...channelRoutes,
@@ -91,9 +86,11 @@ export const routes: readonly Route<RouteNeeds>[] = [
   ...scheduledMessageRoutes,
 ];
 
-export function openRoutes(oidc: Option.Option<OidcSettings>): readonly Route<OpenNeeds>[] {
-  return [...openIdentityRoutes, ...openJoinRequestRoutes, ...openJoinCodeRoutes, ...signInRoutes(oidc)];
-}
+export const openRoutes: readonly Route<OpenNeeds>[] = [
+  ...openIdentityRoutes,
+  ...openJoinRequestRoutes,
+  ...openJoinCodeRoutes,
+];
 
 export const domainLayers = Layer.mergeAll(
   identitiesLayer,
@@ -106,16 +103,14 @@ export const domainLayers = Layer.mergeAll(
   addressLimitLayer,
   presenceLayer,
   scheduledMessagesLayer,
-  signInLayer,
 ).pipe(
-  Layer.provideMerge(Layer.mergeAll(messagesLayer, agentSessionsLayer, deactivationOffersLayer)),
+  Layer.provideMerge(Layer.mergeAll(messagesLayer, agentSessionsLayer, deactivationOffersLayer, offlineAlertsLayer)),
   Layer.provideMerge(
     Layer.mergeAll(
       identityChangesLayer,
       webhookCommandChangesLayer,
       readReceiptsLayer,
       reactionsLayer,
-      offlineAlertsLayer,
       triggerChangesLayer,
     ),
   ),
@@ -123,3 +118,9 @@ export const domainLayers = Layer.mergeAll(
 );
 
 export { BoardUrl, boardUrlLayer, triggerCallerLive } from "./live-routes.ts";
+export {
+  type OidcSettings,
+  oidcRoutes,
+  oidcSettingsFor,
+  withOidcSignIn,
+} from "../../../identities/server.ts";

@@ -1,23 +1,23 @@
 import type {
   BoardState,
   BoardStore,
+  CallRequest,
   ChannelMessagesState,
   ChannelsState,
   ClosingRefusal,
-  CommandsState,
   ListedSchedules,
   MessageBeforeState,
   Outgoing,
   SubscriptionsState,
   ThreadClosing,
   ThreadMessagesState,
+  WebhookCommandsState,
 } from "../../board/index.ts";
 import type { ChannelName, MessageId, SearchResult } from "../../sdk/index.ts";
 import {
   channelList,
   channelPage,
   closingRefusal,
-  commandList,
   deletedChannelNotice,
   deletedSchedules,
   messageBeforeOf,
@@ -25,6 +25,7 @@ import {
   searchResultsOf,
   subscribedChannels,
   threadOf,
+  webhookCommandList,
 } from "../../board/index.ts";
 import { createContext, useCallback, useContext, useMemo, useSyncExternalStore } from "react";
 import type { ScheduledMessageId } from "../../scheduled-messages/index.ts";
@@ -33,7 +34,7 @@ type Subscribe = (listener: () => void) => () => void;
 
 const BoardStoreContext = createContext<BoardStore | null>(null);
 
-type Listed = "channels" | "commands" | "schedules" | "subscriptions";
+type Listed = "channels" | "webhookCommands" | "schedules" | "subscriptions";
 
 interface ThreadPlace {
   readonly channel: ChannelName;
@@ -47,7 +48,6 @@ interface Read<State> {
 
 interface ThreadReading {
   readonly place: ThreadPlace;
-  readonly acking: boolean;
 }
 
 interface ThreadReadOf extends ThreadReading {
@@ -65,8 +65,8 @@ interface Replying {
   readonly replied: (() => void) | null;
 }
 
-interface ChannelCalls {
-  readonly call: (command: string, data: string, called: () => void) => void;
+interface WebhookCommandCalls {
+  readonly call: (request: CallRequest) => void;
   readonly editCallData: (data: string) => void;
 }
 
@@ -82,8 +82,17 @@ function readOf<State>(store: BoardStore, subscribe: Subscribe, select: (state: 
   return { snapshot: () => select(store.snapshot()), subscribe };
 }
 
-function threadRead({ acking, place, store }: ThreadReadOf): Read<ThreadMessagesState> {
-  return readOf(store, store.threads.subscribeShowing(place, acking), threadOf(place));
+function threadRead({ place, store }: ThreadReadOf): Read<ThreadMessagesState> {
+  return readOf(store, store.threads.subscribeShowing(place), threadOf(place));
+}
+
+interface ChannelReadOf {
+  readonly store: BoardStore;
+  readonly name: ChannelName;
+}
+
+function channelRead({ name, store }: ChannelReadOf): Read<ChannelMessagesState> {
+  return readOf(store, store.channelPages.subscribeShowing(name), channelPage(name));
 }
 
 function useRead<State>(read: Read<State>): State {
@@ -103,8 +112,8 @@ function useDeletedChannelNotice(): ChannelName | null {
   return useListed("channels", deletedChannelNotice);
 }
 
-function useCommands(): CommandsState {
-  return useListed("commands", commandList);
+function useWebhookCommands(): WebhookCommandsState {
+  return useListed("webhookCommands", webhookCommandList);
 }
 
 function useSubscriptions(): SubscriptionsState {
@@ -134,19 +143,16 @@ function useSearchResults(ids: readonly MessageId[]): readonly SearchResult[] {
 
 function useChannelPage(name: ChannelName): ChannelMessagesState {
   const store = useBoardStore();
-  const read = useMemo(
-    () => readOf(store, store.channelPages.subscribeShowing(name), channelPage(name)),
-    [name, store],
-  );
+  const read = useMemo(() => channelRead({ name, store }), [name, store]);
   return useRead(read);
 }
 
-function useChannelCalls(channel: ChannelName): ChannelCalls {
+function useChannelCalls(channel: ChannelName): WebhookCommandCalls {
   const { channelPages } = useBoardStore();
   return useMemo(
     () => ({
-      call: (command: string, data: string, called: () => void) => {
-        channelPages.call(channel, { called, command, data });
+      call: (request: CallRequest) => {
+        channelPages.call(channel, request);
       },
       editCallData: (data: string) => {
         channelPages.editCallData(channel, data);
@@ -156,9 +162,24 @@ function useChannelCalls(channel: ChannelName): ChannelCalls {
   );
 }
 
-function useThreadRead({ acking, place: { channel, id } }: ThreadReading): Read<ThreadMessagesState> {
+function useThreadCalls({ channel, id }: ThreadPlace): WebhookCommandCalls {
+  const { threads } = useBoardStore();
+  return useMemo(
+    () => ({
+      call: (request: CallRequest) => {
+        threads.call({ channel, id }, request);
+      },
+      editCallData: (data: string) => {
+        threads.editCallData({ channel, id }, data);
+      },
+    }),
+    [channel, id, threads],
+  );
+}
+
+function useThreadRead({ place: { channel, id } }: ThreadReading): Read<ThreadMessagesState> {
   const store = useBoardStore();
-  return useMemo(() => threadRead({ acking, place: { channel, id }, store }), [acking, channel, id, store]);
+  return useMemo(() => threadRead({ place: { channel, id }, store }), [channel, id, store]);
 }
 
 function useShownThread(reading: ThreadReading): ShownThread {
@@ -199,6 +220,7 @@ function useMessageBefore({ channel, id }: ThreadPlace): MessageBeforeState {
 export {
   BoardStoreContext,
   type Read,
+  channelRead,
   threadRead,
   useBoardStore,
   useChannelCalls,
@@ -206,7 +228,7 @@ export {
   useChannelSchedules,
   useChannels,
   useClosingRefusal,
-  useCommands,
+  useWebhookCommands,
   useDeletedChannelNotice,
   useDeletedSchedules,
   useMessageBefore,
@@ -214,5 +236,7 @@ export {
   useSearchResults,
   useShownThread,
   useSubscriptions,
+  useThreadCalls,
   useThreadRead,
+  type WebhookCommandCalls,
 };

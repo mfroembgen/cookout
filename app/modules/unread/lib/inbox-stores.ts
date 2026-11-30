@@ -18,6 +18,7 @@ import type {
   Nudge,
   NudgeId,
   OfflineAlertId,
+  PublicId,
   Refusal,
 } from "../../sdk/index.ts";
 import {
@@ -50,6 +51,7 @@ type AlertsState = AlertsShown;
 
 interface Alerts extends Shown<AlertsState> {
   readonly markRead: (id: OfflineAlertId) => void;
+  readonly revoke: (session: PublicId) => void;
 }
 
 type NudgesState = NudgesShown;
@@ -69,12 +71,12 @@ type DeactivatedQuietAgentsState = QuietAgentsShown;
 
 interface DeactivatedQuietAgents extends Shown<DeactivatedQuietAgentsState> {
   readonly markRead: (id: DeactivatedQuietAgentId) => void;
-  readonly hold: (id: DeactivatedQuietAgentId) => void;
-  readonly release: (id: DeactivatedQuietAgentId) => void;
 }
 
 interface AgentJoinRequests extends Shown<JoinsShown> {
   readonly approve: (userCode: string) => void;
+  readonly replace: (userCode: string) => void;
+  readonly dismiss: (userCode: string) => void;
 }
 
 interface MarkChannel {
@@ -112,13 +114,8 @@ function noticeStores(
 ): Pick<InboxStores, "alerts" | "deactivatedQuietAgents" | "deactivationOffers" | "nudges"> {
   const calls = board.inboxCalls;
   return {
-    alerts: { ...shownBy(board, alertsOf), markRead: calls.markAlertRead },
-    deactivatedQuietAgents: {
-      ...shownBy(board, quietAgentsOf),
-      hold: calls.hold,
-      markRead: calls.markQuietAgentRead,
-      release: calls.release,
-    },
+    alerts: { ...shownBy(board, alertsOf), markRead: calls.markAlertRead, revoke: calls.revokeLoginSession },
+    deactivatedQuietAgents: { ...shownBy(board, quietAgentsOf), markRead: calls.markQuietAgentRead },
     deactivationOffers: { ...shownBy(board, offersOf), keep: calls.keep },
     nudges: {
       ...shownBy(board, nudgesOf),
@@ -141,7 +138,12 @@ function inboxStoresOf(board: InboxBoard): InboxStores {
   }
   return {
     ...noticeStores(board),
-    agentJoinRequests: { ...shownBy(board, joinRefusalsOf), approve: calls.approve },
+    agentJoinRequests: {
+      ...shownBy(board, joinRefusalsOf),
+      approve: calls.approve,
+      dismiss: calls.dismiss,
+      replace: calls.replace,
+    },
     earlier: { ...shownBy(board, earlierOf), loadMore: calls.loadEarlier },
     inbox: shownBy(board, inboxOf),
     markChannel: {

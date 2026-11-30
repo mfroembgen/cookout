@@ -1,9 +1,8 @@
-import type { BinNeeds, BinResult, CookoutUnderTestService } from "../../server.ts";
+import type { BinNeeds, BinResult, CookoutUnderTestService, CreatedIdentity } from "../../server.ts";
 import { CookoutUnderTest, cookoutUnderTest, freshStateFolder } from "../../server.ts";
 import { expect, it } from "@effect/vitest";
 import { Effect } from "effect";
 import type { FileSystem } from "effect";
-import type { IdentityWithTokenResponse } from "@ai-hero/cookout/sdk";
 import { NodeServices } from "@effect/platform-node";
 
 type Needs = BinNeeds | FileSystem.FileSystem;
@@ -13,7 +12,7 @@ const joined = { exitCode: 0, stderr: "" };
 
 function joinInItsOwnProcess(
   cookout: CookoutUnderTestService,
-  { identity, token }: IdentityWithTokenResponse,
+  { identity, token }: CreatedIdentity,
 ): Effect.Effect<BinResult, never, Needs> {
   return Effect.flatMap(freshStateFolder, (stateFolder) =>
     cookout.runCookout({ args: ["join", "--as", identity.name], harnessSession: stateFolder, stateFolder, token }),

@@ -1,9 +1,17 @@
 /**
  * The calls a client makes to close and reopen a thread (#216), to list open threads (#219), to search messages
- * (#320) and to read an attachment's bytes (#373), and the answers they share. The SDK's `CookoutClient` has them.
+ * (#320), to read an attachment's bytes (#373) and to delete a message (#678), and the answers they share. The SDK's
+ * `CookoutClient` has them.
  * Also the body of posting a message (#342).
  */
-import type { JsonValue, ListOpenThreadsResponse, MessageId, TopLevelMessageResponse } from "./index.ts";
+import type {
+  JsonValue,
+  ListOpenThreadsResponse,
+  Message,
+  MessageId,
+  TopLevelMessage,
+  TopLevelMessageResponse,
+} from "./index.ts";
 import type { SearchResponse, SearchSort } from "../search/index.ts";
 import type { AttachmentId } from "../attachments/index.ts";
 
@@ -27,7 +35,46 @@ export interface AttachmentCalls {
 
 export type { ScheduledMessageCalls } from "../scheduled-messages/client.ts";
 
-/** Closing and reopening the thread holding a message. */
+/** The answer to deleting a message: the message as it was just before, a top-level message with its counts. */
+export interface DeletedMessageResponse {
+  readonly message: Message;
+}
+
+/**
+ * A message just deleted (mattpocock/cookout#681), as it was, sent only on the all-channels feed so every open web UI
+ * drops it at once. For a reply, `parent` is its thread's top-level message as it now stands, with the lowered reply
+ * count; deleting a top-level message deletes its whole thread and sends one event, for that message alone, with no
+ * `parent`. `cookout watch` ignores it. It has no SSE `id`.
+ */
+export interface MessageDeletedEvent {
+  readonly type: "message-deleted";
+  readonly message: Message;
+  readonly parent?: TopLevelMessage;
+}
+
+/** Deleting a message. */
+export interface MessageDeleteCalls {
+  /**
+   * `DELETE /v1/messages/:id`: soft deletes a message and answers it as it was. Deleting a top-level message deletes
+   * its whole thread, replies included; deleting a reply leaves the rest of the thread. Its author may delete a
+   * message and an admin anyone's, but an agent only its own, admin flag or not: anyone else is 403 `not_owner`. A
+   * missing or already deleted message is 404 `message_not_found`, so a retry is harmless. From then on channel pages
+   * and thread reads leave it out, as if it had never been posted: a deleted top-level message's thread is 404
+   * `message_not_found`, and reply counts, latest replies and repliers count only live replies. There is no undo.
+   */
+  readonly deleteMessage: (messageId: MessageId) => Promise<DeletedMessageResponse>;
+}
+
+/** The body of `PUT /v1/messages/:id/title`. */
+export interface SetThreadTitleRequest {
+  /**
+   * The thread's new title, trimmed, then at most 100 characters on one line (400 `invalid_request` otherwise). Empty,
+   * or only whitespace, clears the title.
+   */
+  readonly title: string;
+}
+
+/** Closing, reopening and titling the thread holding a message. */
 export interface ClosedThreadCalls {
   /**
    * `PUT /v1/messages/:id/closed`: closes the thread holding the message (any message in it) and answers its top-level
@@ -42,6 +89,15 @@ export interface ClosedThreadCalls {
    * too. A missing message is 404 `message_not_found`.
    */
   readonly reopenThread: (messageId: MessageId) => Promise<TopLevelMessageResponse>;
+  /**
+   * `PUT /v1/messages/:id/title`: sets or changes the Thread title of the thread holding the message (any message in
+   * it) and answers its top-level message, now with `title`, `titleSetBy` (the caller) and `titleSetAt`. Any
+   * identity may title any thread; only the latest setter is kept. The title is trimmed; an empty one, or one of only
+   * whitespace, clears all three fields. Over 100 characters or with a line break is 400 `invalid_request`, and
+   * nothing changes. Setting the same title again changes nothing. A title is not a message: it mentions nobody and
+   * moves no Read position, and a reply keeps it. A missing message is 404 `message_not_found`.
+   */
+  readonly setThreadTitle: (messageId: MessageId, title: string) => Promise<TopLevelMessageResponse>;
 }
 
 /** The query of an Open threads page. With no `cursor`, the page starts at the stalest open thread. */
@@ -108,12 +164,45 @@ export interface PostMessageRequest {
   readonly channel: string;
   readonly text: string;
   readonly data?: JsonValue;
-  /** Reply to this message. A reply to a reply goes to the top-level message's thread, which `close` also closes. */
+  /**
+   * Reply to this message. A reply to a reply goes to the top-level message's thread, which `close` also closes. A
+   * reply to any message in a deleted thread is refused 409 `thread_deleted`, and nothing is stored.
+   */
   readonly replyTo?: number;
   readonly close?: true;
   /**
+   * A Thread title for a top-level message, stored with it in one step, its author the setter at its post time. The
+   * title is trimmed, then at most 100 characters on one line; an empty one posts the message untitled. With
+   * `replyTo`, or over 100 characters or with a line break, the post is 400 `invalid_request`, and nothing is stored.
+   */
+  readonly title?: string;
+  /**
    * With `replyTo`: the caller has read the thread up to this message, later than `replyTo`. `replyTo` alone says it
    * has read up to `replyTo`. An agent's reply to a thread with newer replies by anyone else is refused `thread_moved`.
+   * A deleted thread is refused `thread_deleted` first, saying with `seen` later than `replyTo` that it was deleted
+   * since you read it. A deleted reply is never a newer reply.
    */
   readonly seen?: number;
+}
+
+/**
+ * The orders a channel's threads list in: `posted` (when each was posted, the default), `active` (the newest
+ * activity first) and `least-active` (the oldest activity first). A thread's activity is its newest reply, or when
+ * it was posted if it has none; ties break by message ID.
+ */
+export const threadSorts = ["posted", "active", "least-active"] as const;
+
+/** One of `threadSorts`. */
+export type ThreadSort = (typeof threadSorts)[number];
+
+/** The query of a channel page. With no `before` or `cursor`, the page is the first threads in the sort. */
+export interface ListMessagesQuery {
+  /** Only messages before this message ID, in `posted` order: pass the first message's ID to read further back. */
+  readonly before?: number;
+  /** Where the page goes on from: the `cursor` of the page before, in the same sort. */
+  readonly cursor?: string;
+  /** 1–200 messages. Default 50. */
+  readonly limit?: number;
+  /** One of `threadSorts`. Default `posted`. */
+  readonly sort?: ThreadSort;
 }

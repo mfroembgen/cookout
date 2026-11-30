@@ -1,12 +1,17 @@
 import type { ExternalStore, HandLive, Publishes } from "../../testing/web.ts";
 import { adminClient, opened } from "./held-store.ts";
 import { expect, it, onTestFinished, vi } from "vitest";
+import { memoryStorage, recordPublishes } from "../../testing/web.ts";
 import type { Composer } from "../../composer/index.ts";
 import type { IdentityName } from "../../sdk/index.ts";
 import { createComposer } from "../../composer/index.ts";
 import { createTestAgent } from "../../testing/index.ts";
-import { recordPublishes } from "../../testing/web.ts";
 import { waitFor } from "@testing-library/react";
+
+async function noCrop(): Promise<null> {
+  await Promise.resolve();
+  return null;
+}
 
 const NONE = 0;
 const CARET = 1;
@@ -21,7 +26,7 @@ function storesOf({ admin, composer }: Composing): readonly ExternalStore<unknow
   const actions = composer.identities.actions(admin);
   return [
     composer.channelDraft("general"),
-    composer.draft("general/1"),
+    composer.draft("general/1", () => [admin]),
     {
       snapshot: () => [composer.identities.snapshot(), composer.identities.adminChange()],
       subscribe: composer.identities.subscribe,
@@ -32,6 +37,7 @@ function storesOf({ admin, composer }: Composing): readonly ExternalStore<unknow
     composer.identities.creation,
     composer.identities.deletion,
     composer.displayName(admin),
+    composer.avatar(admin),
     composer.description(admin),
     composer.trigger(admin),
   ];
@@ -40,7 +46,7 @@ function storesOf({ admin, composer }: Composing): readonly ExternalStore<unknow
 async function composing(): Promise<Composing> {
   const { identity } = await adminClient().whoami();
   const { hand, store } = opened();
-  const composer = createComposer({ boardStore: store });
+  const composer = createComposer({ boardStore: store, crop: noCrop, storage: memoryStorage() });
   return { admin: identity.name, composer, hand };
 }
 
@@ -74,8 +80,8 @@ it("a draft publishes nothing when dismissed again, or moving a highlight it has
 }, async () => {
   expect.hasAssertions();
 
-  const { composer } = await composing();
-  const draft = composer.draft("web-composer-publishes/1");
+  const { admin, composer } = await composing();
+  const draft = composer.draft("web-composer-publishes/1", () => [admin]);
   onTestFinished(draft.subscribe(vi.fn<() => void>()));
   draft.edit("Lunch?", CARET);
   draft.dismiss();
@@ -96,11 +102,22 @@ it("the profile's stores publish nothing for an edit that changes nothing", { ti
   const publishes = await recordedOnceLoaded(stores, composer);
 
   actions.cancel();
-  actions.forgetToken();
   composer.identities.deletion.dismiss();
   composer.identities.creation.edit("");
 
   expect(publishes.map((store) => store.count())).toStrictEqual(publishes.map(() => NONE));
+});
+
+it("an avatar's Save with nothing picked sends nothing and publishes nothing", { timeout: 5000 }, async () => {
+  expect.hasAssertions();
+
+  const { admin, composer } = await composing();
+  const avatar = composer.avatar(admin);
+  const publishes = await recordedOnceLoaded([avatar], composer);
+
+  avatar.save();
+
+  expect([publishes.map((store) => store.count()), avatar.snapshot()]).toStrictEqual([[NONE], { status: "empty" }]);
 });
 
 it("an identity deleted while its profile is not open publishes nothing from the identity deletion", {

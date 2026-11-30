@@ -1,18 +1,18 @@
 import { Avatar } from "./avatar.tsx";
-import { ChoiceKeys } from "./choice-keys.tsx";
 import { HoverButtons } from "./hover-buttons.tsx";
 import { MessageHeader } from "./message-header.tsx";
 import type { MessageLayoutParts } from "./message-parts.ts";
 import { MessageTime } from "./message-time.tsx";
-import { OpenThreadKey } from "./open-thread-key.tsx";
 import type { ReactNode } from "react";
+import { fadedWhen } from "./faded.ts";
 
 export function MessageLayout(parts: MessageLayoutParts): ReactNode {
   const { time } = parts;
   const handleAction = parts.onAction;
+  const faded = fadedWhen(parts.closed);
   return (
     <>
-      <div className="flex w-9 shrink-0 justify-center">
+      <div className={`flex w-9 shrink-0 justify-center ${faded}`}>
         {parts.grouped && (
           <MessageTime full={time.full} hidden iso={time.iso} receipt={time.receipt} shown={time.short} />
         )}
@@ -22,6 +22,7 @@ export function MessageLayout(parts: MessageLayoutParts): ReactNode {
         {!parts.grouped && (
           <MessageHeader
             agent={parts.agent}
+            closed={parts.closed}
             displayName={parts.displayName}
             name={parts.name}
             nameHref={parts.nameHref}
@@ -29,7 +30,7 @@ export function MessageLayout(parts: MessageLayoutParts): ReactNode {
             time={time}
           />
         )}
-        {parts.children}
+        <div className="flex min-w-0 flex-col gap-1">{parts.children}</div>
       </div>
       <HoverButtons
         actionHref={parts.actionHref}
@@ -40,8 +41,6 @@ export function MessageLayout(parts: MessageLayoutParts): ReactNode {
         replyOnHover={parts.replyOnHover}
         thread={parts.thread}
       />
-      <OpenThreadKey href={parts.threadHref} />
-      <ChoiceKeys choices={parts.choices} />
     </>
   );
 }

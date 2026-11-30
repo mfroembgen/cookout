@@ -3,7 +3,7 @@ import type { Shortcut } from "./shortcut.ts";
 
 interface ReactionChoice {
   readonly symbol: string;
-  readonly key: string;
+  readonly keys: Shortcut;
   readonly inHoverBar: boolean;
   readonly onReact: () => void;
 }
@@ -15,11 +15,19 @@ interface ThreadChoice {
   readonly onSelect: () => void;
 }
 
+interface TitleChoice {
+  readonly label: string;
+  readonly onSelect: () => void;
+}
+
 interface MessageMenuParts {
   readonly onMarkUnread: () => void;
   readonly onCopyLink: () => void;
+  readonly onCopyText: () => void;
   readonly reactions: readonly ReactionChoice[];
   readonly thread: ThreadChoice | null;
+  readonly title: TitleChoice | null;
+  readonly onDelete: (() => void) | null;
 }
 
 interface MessageActionParts {
@@ -32,11 +40,11 @@ interface MessageActionParts {
 interface MenuChoiceLabel {
   readonly label: string;
   readonly icon: MenuIcon;
-  readonly keys?: Shortcut;
+  readonly keys: Shortcut;
 }
 
 type MenuChoice =
-  | (MenuChoiceLabel & { readonly href: string; readonly onSelect: null })
+  | (MenuChoiceLabel & { readonly href: string; readonly onSelect: (() => void) | null })
   | (MenuChoiceLabel & {
       readonly href: null;
       readonly onSelect: () => void;
@@ -48,8 +56,6 @@ interface ActionMenuParts {
   readonly label: string;
   readonly buttonLabel?: string;
 }
-
-type MoreActionsLook = "box" | "hover";
 
 interface HoverActionsParts extends Omit<MessageActionParts, "threadHref"> {
   readonly choices: readonly MenuChoice[];
@@ -64,7 +70,7 @@ export type {
   MenuChoice,
   MessageActionParts,
   MessageMenuParts,
-  MoreActionsLook,
   ReactionChoice,
   ThreadChoice,
+  TitleChoice,
 };

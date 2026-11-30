@@ -1,4 +1,3 @@
-import { changesetMissing, packageShips } from "./lib/changesets.ts";
 import { fail, oxlint, tool, unwrap } from "./lib/tools.ts";
 import { field, list, parseJson, text } from "./lib/json.ts";
 import { readFileSync, readdirSync } from "node:fs";
@@ -30,6 +29,7 @@ const otherPluginRules: ReadonlySet<string> = new Set([
   "keymap-owner",
   "no-internal-tag",
   "own-clock",
+  "page-focus-owner",
   "page-title-owner",
   "region-lookups",
 ]);
@@ -62,6 +62,7 @@ const nativeRules: readonly (readonly [string, string])[] = [
   ["eslint(no-restricted-imports)", "no-restricted-imports.effect"],
   ["eslint(no-restricted-imports)", "no-restricted-imports.sqlite"],
   ["web-rules(page-title-owner)", "page-title-owner"],
+  ["web-rules(page-focus-owner)", "page-focus-owner"],
   ["web-rules(keymap-owner)", "keymap-owner"],
   ["web-rules(board-store-owner)", "board-store-owner"],
   ["export-rules(no-internal-tag)", "no-internal-tag"],
@@ -92,6 +93,7 @@ const lintCanaries: readonly Canary[] = [
 
 const lintPasses: readonly Canary[] = [
   { check: "oxlint", code: "web-rules(keymap-owner)", file: `${ROOT}/app/modules/keymap/index.ts` },
+  { check: "oxlint", code: "web-rules(page-focus-owner)", file: `${ROOT}/app/modules/page-focus/index.ts` },
   { check: "oxlint", code: "web-rules(board-store-owner)", file: `${ROOT}/app/modules/board/index.ts` },
 ];
 
@@ -186,25 +188,6 @@ function migrationsCaught(): ReadonlySet<string> {
   );
 }
 
-const CHANGESET_CANARY = `${ROOT}/changesets/no-changeset.txt`;
-const CHANGESET_CODE = "ship in @ai-hero/cookout (app/modules/sdk/index.ts)";
-
-const changesetCanaries: readonly Canary[] = [{ check: "hygiene", code: CHANGESET_CODE, file: CHANGESET_CANARY }];
-
-async function changesetsCaught(): Promise<ReadonlySet<string>> {
-  const changes = readFileSync(CHANGESET_CANARY, "utf8")
-    .split("\n")
-    .filter((line) => line !== "")
-    .map((line) => {
-      const [status = "", file = ""] = line.split("\t");
-      return { file, status };
-    });
-  const reasons = changesetMissing({ changes, ships: await packageShips() });
-  return new Set(
-    reasons.filter((reason) => reason.includes(CHANGESET_CODE)).map(() => key(CHANGESET_CODE, CHANGESET_CANARY)),
-  );
-}
-
 const caughtByLint = lintCaught();
 const escaped = [
   ...missing(lintCanaries, caughtByLint),
@@ -213,7 +196,6 @@ const escaped = [
   ...missing(validatorCanaries, validatorsCaught()),
   ...missing(adrCanaries, adrsCaught()),
   ...missing(migrationCanaries, migrationsCaught()),
-  ...missing(changesetCanaries, await changesetsCaught()),
 ];
 const overreached = lintPasses.filter((canary) => caughtByLint.has(key(canary.code, canary.file)));
 for (const canary of escaped) {

@@ -3,7 +3,6 @@ import { EarlierItems } from "./earlier-items.tsx";
 import { EarlierMore } from "./earlier-more.tsx";
 import { EarlierNotices } from "./earlier-notices.tsx";
 import { FeedHeading } from "../../design-system/feed.tsx";
-import type { Identities } from "../../composer/index.ts";
 import type { InboxRows } from "./use-inbox-rows.ts";
 import type { InboxSelection } from "../../paths/index.ts";
 import type { ReactNode } from "react";
@@ -15,7 +14,6 @@ const TITLE = "Earlier";
 
 interface InboxEarlierProps {
   readonly unread: Pick<Unread, "alerts" | "deactivatedQuietAgents" | "deactivationOffers" | "earlier" | "nudges">;
-  readonly identities: Pick<Identities, "actions">;
   readonly me: string;
   readonly rows: InboxRows;
   readonly selected: InboxSelection | null;
@@ -34,8 +32,9 @@ export function InboxEarlier(props: InboxEarlierProps): ReactNode {
   return (
     <>
       <FeedHeading count={null} title={TITLE} />
-      <EarlierNotices identities={props.identities} unread={unread} />
+      <EarlierNotices unread={unread} />
       <EarlierItems
+        alerts={unread.alerts}
         hasMore={state.hasMore}
         hidden={heldKey(props.rows)}
         items={state.items}

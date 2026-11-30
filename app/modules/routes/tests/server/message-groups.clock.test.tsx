@@ -4,8 +4,8 @@ import type { TestCookoutService, TestIdentity } from "../../../testing/server.t
 import { expect, it } from "@effect/vitest";
 import type { Message } from "../../../sdk/index.ts";
 import { TestClock } from "effect/testing";
-import { openAt } from "../render.tsx";
 import { streamOf } from "../messages.ts";
+import { viewOpened } from "../view-opened.ts";
 
 interface People {
   readonly ada: TestIdentity;
@@ -18,7 +18,7 @@ function people(cookout: TestCookoutService, channel: string): Effect.Effect<Peo
     const ada = yield* cookout.createIdentity("ada", { kind: "human" });
     const alan = yield* cookout.createIdentity("alan", { kind: "human" });
     const grace = yield* cookout.createIdentity("grace", { kind: "human" });
-    yield* answer(() => cookout.client.createChannel({ name: channel }));
+    yield* answer(() => ada.client.createChannel({ name: channel }));
     yield* TestClock.adjust("12 hours");
     return { ada, alan, grace };
   });
@@ -38,9 +38,11 @@ function reply(poster: TestIdentity, parent: Message, text: string): Effect.Effe
   );
 }
 
-function shownTo(reader: TestIdentity, hash: string, label: string): Effect.Effect<readonly string[]> {
+const LOADED_BY = { Messages: "listMessages", Replies: "getThread" } as const;
+
+function shownTo(reader: TestIdentity, hash: string, label: keyof typeof LOADED_BY): Effect.Effect<readonly string[]> {
   return Effect.andThen(
-    Effect.sync(() => openAt({ client: reader.client, hash })),
+    answer(() => viewOpened({ client: reader.client, hash, waitingOn: [LOADED_BY[label]] })),
     answer(() => streamOf(label)),
   );
 }
@@ -51,6 +53,7 @@ function threadOf(parent: Message): string {
 
 const minuteLater = TestClock.adjust("1 minute");
 const ONE_DAY = 86_400_000;
+const HALF_A_DAY = 43_200_000;
 
 it.effect(
   "messages from one author within 5 minutes sit under one name, and another author or a gap starts a group",
@@ -119,8 +122,9 @@ it.effect("the thread panel doesn't repeat the parent's day for replies on it, a
 it.effect("messages from yesterday and today are split by Yesterday and Today", () =>
   Effect.gen(function* yesterdayAndToday() {
     const cookout = yield* TestCookout;
-    const { ada, grace } = yield* people(cookout, "recent");
     const now = DateTime.toEpochMillis(DateTime.nowUnsafe());
+    yield* TestClock.setTime(now - ONE_DAY - HALF_A_DAY);
+    const { ada, grace } = yield* people(cookout, "recent");
     yield* Effect.andThen(TestClock.setTime(now - ONE_DAY), post(ada, "recent", "before"));
     yield* Effect.andThen(TestClock.setTime(now), post(ada, "recent", "after"));
 

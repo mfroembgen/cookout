@@ -11,22 +11,22 @@ const TOO_LONG = 81;
 
 interface Crew {
   readonly human: CookoutClient;
-  readonly bot: CookoutClient;
+  readonly aide: CookoutClient;
 }
 
 async function crewOf(prefix: string): Promise<Crew> {
   const human = await newIdentity({ kind: "human", name: `${prefix}-human` });
-  const bot = await newIdentity({ kind: "agent", name: `${prefix}-bot`, owner: `${prefix}-human` });
+  const aide = await newIdentity({ kind: "agent", name: `${prefix}-bot`, owner: `${prefix}-human` });
   await newIdentity({ kind: "human", name: `${prefix}-boss` });
   await newIdentity({ kind: "agent", name: `${prefix}-other`, owner: `${prefix}-boss` });
-  return { bot: bot.client, human: human.client };
+  return { aide: aide.client, human: human.client };
 }
 
 async function openSettings(client: CookoutClient): Promise<() => void> {
   const close = openAt({ client, hash: "#/people" });
   await screen.findByRole("list", { name: "Identities" });
   fireEvent.click(await inSidebar().findByRole("link", { name: "Settings" }));
-  await inSettings().findByRole("heading", { level: 2, name: "My agents" });
+  await inSettings().findByRole("heading", { level: 2, name: "Account" });
   return close;
 }
 
@@ -76,10 +76,10 @@ interface Watching {
 }
 
 async function watchChannel(prefix: string): Promise<Watching> {
-  const { bot, human } = await crewOf(prefix);
+  const { aide, human } = await crewOf(prefix);
   const reader = await newIdentity({ kind: "human", name: `${prefix}-reader` });
   await adminClient().createChannel({ name: prefix });
-  await bot.createMessage({ channel: prefix, text: "Deployed" });
+  await aide.createMessage({ channel: prefix, text: "Deployed" });
   const { live, stream } = watched(reader.client);
   const unmount = openAt({ client: reader.client, hash: `#/channels/${prefix}`, live });
   await screen.findByText("Deployed");
@@ -101,27 +101,24 @@ async function typeMention(client: CookoutClient, prefix: string): Promise<Typed
   return { box, close };
 }
 
-it("settings saves your own display name and your agents', and shows them at once", { timeout: 5000 }, async () => {
+it("settings saves your own display name and shows it at once, with no form for your agents' names", {
+  timeout: 5000,
+}, async () => {
   expect.hasAssertions();
 
   const { human } = await crewOf("web-names-save");
   const close = await openSettings(human);
   await saveIn("Your display name", "  Ada Lovelace ");
-  await saveIn("Display name of @web-names-save-bot", "Release Bot");
   const forms = formNames();
+  await inSidebar().findByRole("link", { name: /Ada Lovelace/u });
   await openPeople();
-  await waitFor(() => {
-    expect(rowOf("web-names-save-bot")).toBe(
-      "Release Bot@web-names-save-botagentAgent · owned by web-names-save-human",
-    );
-  });
 
   expect([
     forms,
     rowOf("web-names-save-human"),
     inSidebar().getByRole("link", { name: /Ada Lovelace/u }).textContent,
   ]).toStrictEqual([
-    ["Your display name", "Display name of @web-names-save-bot", "Create an agent"],
+    ["Your display name"],
     "Ada Lovelace@web-names-save-human(you)Human",
     "Ada Lovelace@web-names-save-human",
   ]);
@@ -184,10 +181,10 @@ it("a display name set elsewhere shows on the open channel's messages without a 
 it("an inbox row shows its author's display name with the name beside it", { timeout: 5000 }, async () => {
   expect.hasAssertions();
 
-  const { bot, human } = await crewOf("web-names-inbox");
+  const { aide, human } = await crewOf("web-names-inbox");
   await human.setDisplayName("web-names-inbox-bot", "Release Bot");
   await adminClient().createChannel({ name: "web-names-inbox" });
-  await bot.createMessage({ channel: "web-names-inbox", text: "Ping @web-names-inbox-human" });
+  await aide.createMessage({ channel: "web-names-inbox", text: "Ping @web-names-inbox-human" });
   const close = openAt({ client: human, hash: "#/inbox" });
   const unread = await screen.findByRole("list", { name: "For you" });
 

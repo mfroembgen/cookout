@@ -1,7 +1,7 @@
 import { Effect, Schema } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { NodeHttpClient, NodeServices } from "@effect/platform-node";
-import { builtWebFolder, freshDatabasePath, startServe } from "../../../testing/server.ts";
+import { builtWebFolder, freshDatabasePath, runServe, startServe } from "../../../testing/server.ts";
 import { expect, it } from "@effect/vitest";
 import { secretsLive } from "../../../secrets/server.ts";
 
@@ -12,6 +12,13 @@ interface Fetched {
 }
 
 const OK = 200;
+const EXIT_FAILURE = 1;
+const OIDC = {
+  COOKOUT_OIDC_CLIENT_ID: "test-client",
+  COOKOUT_OIDC_EMAIL_DOMAIN: "EXAMPLE.TEST",
+  COOKOUT_OIDC_ISSUER: "https://id.example.test",
+  COOKOUT_PUBLIC_URL: "https://board.example.test",
+} as const;
 const isRefusal = Schema.is(Schema.Struct({ error: Schema.Struct({ code: Schema.String }) }));
 
 function fetched(url: string): Effect.Effect<Fetched> {
@@ -55,6 +62,27 @@ it.effect("cookout serve serves the built web UI's index.html at / and its asset
   }).pipe(Effect.provide([NodeServices.layer, secretsLive])),
 );
 
+it.effect("cookout serve adds the default OIDC label to the web page when sign-in is configured", () =>
+  Effect.gen(function* labelTheSignIn() {
+    const web = yield* builtWebFolder;
+    const database = yield* freshDatabasePath;
+    const server = yield* startServe({ database, env: OIDC, webFolder: web.folder });
+    const page = yield* fetched(`${server.url}/`);
+
+    expect(page.body).toContain('<meta name="cookout-oidc-label" content="single%20sign-on" />');
+  }).pipe(Effect.provide([NodeServices.layer, secretsLive])),
+);
+
+it.effect("cookout serve refuses a configured OIDC issuer without a valid board URL", () =>
+  Effect.gen(function* refuseInvalidOidc() {
+    const database = yield* freshDatabasePath;
+    const env = { ...OIDC, COOKOUT_PUBLIC_URL: "http://board.example.test" };
+    const result = yield* runServe({ database, env });
+
+    expect(result).toMatchObject({ exitCode: EXIT_FAILURE, stderrJson: { error: { code: "oidc_config_invalid" } } });
+  }).pipe(Effect.provide([NodeServices.layer, secretsLive])),
+);
+
 it.effect("with a public URL, the served page's link preview points at that URL", () =>
   Effect.gen(function* absolutePreview() {
     const web = yield* builtWebFolder;
@@ -86,6 +114,28 @@ it.effect("on Fly with no public URL set, the public URL is the app's fly.dev ad
 
     expect(flyPage.body).toContain('<meta property="og:url" content="https://new-app.fly.dev/" />');
     expect(setPage.body).toContain('<meta property="og:url" content="https://cookout.example.com/" />');
+  }).pipe(Effect.provide([NodeServices.layer, secretsLive])),
+);
+
+function hstsOverForwardedHttps(url: string): Effect.Effect<string> {
+  return Effect.gen(function* fetchForwarded() {
+    const response = yield* HttpClient.execute(
+      HttpClientRequest.get(`${url}/v1/health`).pipe(HttpClientRequest.setHeader("x-forwarded-proto", "https")),
+    );
+    return response.headers["strict-transport-security"] ?? "";
+  }).pipe(Effect.provide(FetchHttpClient.layer), Effect.orDie);
+}
+
+it.effect("serve trusts X-Forwarded-Proto only on Fly, and answers a request Fly reports as HTTPS with HSTS", () =>
+  Effect.gen(function* flyForwardedProto() {
+    const database = yield* freshDatabasePath;
+    const fly = yield* startServe({ database, env: { FLY_APP_NAME: "new-app" } });
+    const elsewhere = yield* startServe({ database: `${database}-elsewhere` });
+    const answers = yield* Effect.all([hstsOverForwardedHttps(fly.url), hstsOverForwardedHttps(elsewhere.url)], {
+      concurrency: 1,
+    });
+
+    expect(answers).toStrictEqual(["max-age=31536000", ""]);
   }).pipe(Effect.provide([NodeServices.layer, secretsLive])),
 );
 

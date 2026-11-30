@@ -10,7 +10,7 @@ export type {
   IdentityMessageCountResponse,
   IdentityName,
   IdentityResponse,
-  IdentityWithTokenResponse,
+  IdentityWithLoginLinkResponse,
   ListIdentitiesQuery,
   ListIdentitiesResponse,
   Owner,
@@ -28,6 +28,7 @@ export type {
 export type {
   AgentCreationCalls,
   CreateAgentForOwnerRequest,
+  CreateAgentKeyRequest,
   Description,
   DescriptionCalls,
   UpdateIdentityRequest,

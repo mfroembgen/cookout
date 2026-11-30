@@ -22,6 +22,7 @@ import { Array as Arr, Effect, Option, String as Str } from "effect";
 import { answer, testCookout, triggerToken } from "../../../testing/server.ts";
 import { expect, it } from "@effect/vitest";
 import { TestClock } from "effect/testing";
+import { isOfflineAlert } from "../../../inbox/index.ts";
 
 it.effect("a mention POSTs the message's link and text to the trigger URL with the token, and stores the result", () =>
   Effect.gen(function* callOnMention() {
@@ -185,11 +186,11 @@ it.effect("a failure streak raises one alert in the owner's inbox, and the next 
   Effect.gen(function* oneAlertPerStreak() {
     const { after, elsewhere, first, streak } = yield* streakInboxes;
 
-    expect(Arr.map(streak.alerts, ({ offlineReason, trigger }) => ({ offlineReason, trigger }))).toStrictEqual([
-      { offlineReason: "trigger failed", trigger: { message: first, status: NOT_FOUND } },
-    ]);
+    expect(
+      Arr.map(Arr.filter(streak.alerts, isOfflineAlert), ({ offlineReason, trigger }) => ({ offlineReason, trigger })),
+    ).toStrictEqual([{ offlineReason: "trigger failed", trigger: { message: first, status: NOT_FOUND } }]);
     expect(elsewhere.alerts).toStrictEqual([]);
-    expect(Arr.map(after.alerts, ({ backOnlineAt }) => backOnlineAt)).toStrictEqual([AT]);
+    expect(Arr.map(Arr.filter(after.alerts, isOfflineAlert), ({ backOnlineAt }) => backOnlineAt)).toStrictEqual([AT]);
   }).pipe(Effect.provide(testCookout({ triggers: "scripted" }))),
 );
 
@@ -202,8 +203,76 @@ it.effect("a new streak after a success raises a new alert", () =>
     const inbox = yield* on.inbox;
 
     expect(calls).toHaveLength(THRICE);
-    expect(Arr.map(inbox.alerts, ({ offlineReason }) => offlineReason)).toStrictEqual(
+    expect(Arr.map(Arr.filter(inbox.alerts, isOfflineAlert), ({ offlineReason }) => offlineReason)).toStrictEqual(
       Arr.makeBy(TWICE, () => "trigger failed"),
     );
+  }).pipe(Effect.provide(testCookout({ triggers: "scripted" }))),
+);
+
+const BAD_REQUEST = 400;
+const KEPT_CHARACTERS = 200;
+const FROM_START = 0;
+const HEADER_REQUIRED = "anthropic-version: header is required";
+const ENVELOPE = { error: { message: HEADER_REQUIRED, type: "invalid_request_error" }, type: "error" };
+
+const failingWebhook = Effect.gen(function* boardWithAFailingWebhook() {
+  const on = yield* board;
+  yield* answer(() => on.matt.client.setTrigger(AGENT, { token: TOKEN, url: `${on.cookout.webhook.url}/fire` }));
+  return on;
+});
+
+it.effect("a failed call keeps the error message of its JSON envelope, and the alert carries it", () =>
+  Effect.gen(function* envelopeMessage() {
+    const on = yield* failingWebhook;
+    yield* on.cookout.webhook.failNext(ONCE, BAD_REQUEST, ENVELOPE);
+    const id = yield* on.mentionSettling(failed);
+    const stored = yield* on.settled(failed);
+    const inbox = yield* on.inbox;
+
+    expect(stored).toMatchObject({
+      trigger: { lastResult: { error: HEADER_REQUIRED, ok: false, status: BAD_REQUEST } },
+    });
+    expect(Arr.map(Arr.filter(inbox.alerts, isOfflineAlert), ({ trigger }) => trigger)).toStrictEqual([
+      { error: HEADER_REQUIRED, message: id, status: BAD_REQUEST },
+    ]);
+  }).pipe(Effect.provide(testCookout())),
+);
+
+it.effect("a body with no envelope is kept as its text", () =>
+  Effect.gen(function* plainBody() {
+    const on = yield* failingWebhook;
+    yield* on.cookout.webhook.failNext(ONCE, BAD_REQUEST);
+    yield* on.mentionSettling(failed);
+    const stored = yield* on.settled(failed);
+
+    expect(stored).toMatchObject({ trigger: { lastResult: { error: '{"ok":false}', status: BAD_REQUEST } } });
+  }).pipe(Effect.provide(testCookout())),
+);
+
+it.effect("a long error message is kept as its first 200 characters", () =>
+  Effect.gen(function* longBody() {
+    const on = yield* board;
+    const message = `<html>${Str.repeat(KEPT_CHARACTERS)("x")}</html>`;
+    yield* on.cookout.triggers.answerNext([{ message, status: SERVER_ERROR }]);
+    yield* on.mentionSettling(failed);
+    const stored = yield* on.settled(failed);
+
+    expect(stored).toStrictEqual({
+      trigger: {
+        lastResult: { at: AT, error: Str.slice(FROM_START, KEPT_CHARACTERS)(message), ok: false, status: SERVER_ERROR },
+        url: URL_OF,
+      },
+    });
+  }).pipe(Effect.provide(testCookout({ triggers: "scripted" }))),
+);
+
+it.effect("an error message that echoes the token never keeps it", () =>
+  Effect.gen(function* echoedToken() {
+    const on = yield* board;
+    yield* on.cookout.triggers.answerNext([{ message: `bad token ${TOKEN}`, status: BAD_REQUEST }]);
+    yield* on.mentionSettling(failed);
+    const stored = yield* on.settled(failed);
+
+    expect(stored).toMatchObject({ trigger: { lastResult: { error: "bad token [redacted]" } } });
   }).pipe(Effect.provide(testCookout({ triggers: "scripted" }))),
 );

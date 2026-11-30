@@ -23,6 +23,7 @@ interface InboxFeedProps {
 export function InboxFeed(props: InboxFeedProps): ReactNode {
   const { me, rows, selected, state } = props;
   const handleMarkAlertRead = props.unread.alerts.markRead;
+  const handleRevokeSession = props.unread.alerts.revoke;
   return (
     <Feed label={props.label}>
       {state.status === "loaded" && <MarkAllFailed markAll={state.markAll} />}
@@ -31,19 +32,12 @@ export function InboxFeed(props: InboxFeedProps): ReactNode {
         me={me}
         notices={props.notices}
         onMarkAlertRead={handleMarkAlertRead}
+        onRevokeSession={handleRevokeSession}
         rows={rows}
         selected={selected}
         unread={state}
       />
-      {state.status === "loaded" && (
-        <InboxEarlier
-          identities={props.notices.identities}
-          me={me}
-          rows={rows}
-          selected={selected}
-          unread={props.unread}
-        />
-      )}
+      {state.status === "loaded" && <InboxEarlier me={me} rows={rows} selected={selected} unread={props.unread} />}
     </Feed>
   );
 }

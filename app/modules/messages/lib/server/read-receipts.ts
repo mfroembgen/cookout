@@ -53,7 +53,7 @@ interface Reading<Stored> {
   readonly stored: Stored;
 }
 
-function pageWithReceipts({ storage, stored }: Reading<StoredPage>): Fails<ListMessagesResponse> {
+function pageWithReceipts({ storage, stored }: Reading<StoredPage>): Fails<Omit<ListMessagesResponse, "cursor">> {
   const { hasMore, messages } = stored;
   return Effect.map(seenIn(storage, messages), (seen) => ({
     hasMore,

@@ -1,11 +1,5 @@
-import {
-  AssetStore,
-  StorageUnavailable,
-  diskAssetStore,
-  memoryStorage,
-  sqliteStorage,
-} from "../../../storage/server.ts";
-import { Context, Effect, Layer } from "effect";
+import { Array as Arr, Context, Effect, Layer, Predicate, Ref } from "effect";
+import { AssetStore, StorageUnavailable, diskAssetStore, memoryStorage } from "../../../storage/server.ts";
 import type { FileSystem, Path, Scope } from "effect";
 import {
   ScriptedTriggers,
@@ -15,44 +9,31 @@ import {
 } from "../../../webhook-fake/server.ts";
 import {
   deactivatedMidRunStorage,
-  deactivatedMidSignInStorage,
-  deletedMidSignInStorage,
   editedMidRunStorage,
   freshDatabasePath,
   memoryAssets,
   pausedMidRunStorage,
-  racedMidSignInStorage,
-  recreatedMidSignInStorage,
-  signInUnavailableStorage,
+  testSqliteStorage,
   unusableStorage,
 } from "./storage.ts";
-import { Secrets } from "../../../secrets/server.ts";
+import type { AgedLogins } from "./aged-logins.ts";
+import type { Secrets } from "../../../secrets/server.ts";
 import type { Storage } from "../../../storage/server.ts";
-import type { Token } from "../../../identities/index.ts";
 import type { TriggerCaller } from "../../../triggers/server.ts";
 import type { WebhookFake } from "../../../webhook-fake/server.ts";
+import { agedLoginsOn } from "./aged-logins.ts";
 import { layer as nodeServices } from "@effect/platform-node/NodeServices";
 import { secretsOf } from "./secrets.ts";
 import { triggerCallerLive } from "../../../triggers/server.ts";
 
-type StorageKind =
-  | "memory"
-  | "unusable"
-  | "sqlite"
-  | "paused-mid-run"
-  | "deactivated-mid-run"
-  | "edited-mid-run"
-  | "deactivated-mid-sign-in"
-  | "deleted-mid-sign-in"
-  | "raced-mid-sign-in"
-  | "recreated-mid-sign-in"
-  | "sign-in-unavailable";
+type StorageKind = "memory" | "unusable" | "sqlite" | "paused-mid-run" | "deactivated-mid-run" | "edited-mid-run";
 
 interface BackingOptions {
   readonly storage?: StorageKind;
+  readonly sqlitePath?: string;
   readonly secrets?: "test" | "live";
   readonly triggers?: "receiver" | "scripted";
-  readonly assets?: "failing-removes";
+  readonly assets?: "failing-removes" | "first-remove-fails";
 }
 
 type Stores = Storage | AssetStore;
@@ -65,19 +46,14 @@ function sharedStore(layer: Layer.Layer<Storage>): StorageFactory {
 
 function sqliteStores(database: string): Layer.Layer<Stores> {
   const assets = diskAssetStore(`${database}-assets`);
-  return Layer.merge(sqliteStorage(database), assets).pipe(Layer.provide(nodeServices), Layer.orDie);
+  return Layer.merge(testSqliteStorage(database), assets).pipe(Layer.provide(nodeServices), Layer.orDie);
 }
 
 const sharedLayers: Readonly<Record<Exclude<StorageKind, "sqlite">, Layer.Layer<Storage>>> = {
   "deactivated-mid-run": deactivatedMidRunStorage,
-  "deactivated-mid-sign-in": deactivatedMidSignInStorage,
-  "deleted-mid-sign-in": deletedMidSignInStorage,
   "edited-mid-run": editedMidRunStorage,
   memory: memoryStorage,
   "paused-mid-run": pausedMidRunStorage,
-  "raced-mid-sign-in": racedMidSignInStorage,
-  "recreated-mid-sign-in": recreatedMidSignInStorage,
-  "sign-in-unavailable": signInUnavailableStorage,
   unusable: unusableStorage,
 };
 
@@ -96,17 +72,48 @@ const failingRemoves: Layer.Layer<AssetStore, never, AssetStore> = Layer.effect(
   })),
 );
 
+const firstRemoveFails: Layer.Layer<AssetStore, never, AssetStore> = Layer.effect(
+  AssetStore,
+  Effect.gen(function* failFirstRemove() {
+    const assets = yield* AssetStore;
+    const failed = yield* Ref.make(false);
+    return {
+      ...assets,
+      remove: (ids) =>
+        Effect.flatMap(Ref.get(failed), (already) => {
+          if (already || Arr.isReadonlyArrayEmpty(ids)) {
+            return assets.remove(ids);
+          }
+          return Effect.andThen(
+            Ref.set(failed, true),
+            Effect.fail(StorageUnavailable.make({ message: "The test made this asset store fail to remove once." })),
+          );
+        }),
+    };
+  }),
+);
+
 function withAssets(stores: Layer.Layer<Stores>, assets: BackingOptions["assets"]): Layer.Layer<Stores> {
   if (assets === "failing-removes") {
     return Layer.merge(stores, Layer.provide(failingRemoves, stores));
+  }
+  if (assets === "first-remove-fails") {
+    return Layer.merge(stores, Layer.provide(firstRemoveFails, stores));
   }
   return stores;
 }
 
 function storageFor(options: BackingOptions): Effect.Effect<Layer.Layer<Stores>, never, Scope.Scope> {
+  if (Predicate.isNotUndefined(options.sqlitePath)) {
+    return Effect.succeed(sqliteStores(options.sqlitePath));
+  }
   return Effect.flatMap(Layer.build(nodeServices), (node) =>
     Effect.map(Effect.provideContext(storageOf(options.storage), node), (stores) => withAssets(stores, options.assets)),
   );
+}
+
+function agedStorageFor(options: BackingOptions): Effect.Effect<AgedLogins, never, Scope.Scope | Secrets> {
+  return Effect.flatMap(storageFor(options), agedLoginsOn);
 }
 
 type Backing = Secrets | WebhookFake | TriggerCaller | ScriptedTriggers;
@@ -122,12 +129,8 @@ function backingServices(options: BackingOptions): Layer.Layer<Backing> {
   return Layer.mergeAll(secretsOf(options.secrets ?? "test"), webhookFake, triggersOf(options.triggers));
 }
 
-function newToken(store: Context.Context<Secrets>): Effect.Effect<Token> {
-  return Context.get(store, Secrets).newToken;
-}
-
 function scriptedTriggersIn(store: Context.Context<ScriptedTriggers>): ScriptedTriggers["Service"] {
   return Context.get(store, ScriptedTriggers);
 }
 
-export { type StorageKind, backingServices, newToken, scriptedTriggersIn, storageFor };
+export { type StorageKind, agedStorageFor, backingServices, scriptedTriggersIn, storageFor };

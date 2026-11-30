@@ -1,4 +1,4 @@
-import { duplicateNumbers, renumbering, rewriteReferences } from "../lib/adr-numbers.ts";
+import { duplicateNumbers, takenOnV1 } from "../lib/adr-numbers.ts";
 import { expect, it } from "vitest";
 
 it("names two ADRs that share a number", { timeout: 1000 }, () => {
@@ -16,27 +16,35 @@ it("names two ADRs that share a number", { timeout: 1000 }, () => {
   ]);
 });
 
-it("renumbers all of a ticket's new ADRs in order once one clashes, rewriting each citation once", {
-  timeout: 1000,
-}, () => {
-  expect.hasAssertions();
-
-  const renames = renumbering({ added: ["docs/adr/0034-b.md", "docs/adr/0033-a.md"], v1: ["docs/adr/0033-limits.md"] });
-
-  expect([
-    renames.map((rename) => rename.to.file),
-    rewriteReferences({ renames, text: "ADR 0033 and ADR 0034, 0033-a.md, ADR 00331" }),
-  ]).toStrictEqual([["docs/adr/0034-a.md", "docs/adr/0035-b.md"], "ADR 0034 and ADR 0035, 0034-a.md, ADR 00331"]);
-});
-
-it("leaves a ticket's new ADRs alone when they are already past v1's highest", { timeout: 1000 }, () => {
-  expect.hasAssertions();
-
-  expect(renumbering({ added: ["docs/adr/0034-a.md"], v1: ["docs/adr/0033-limits.md"] })).toStrictEqual([]);
-});
-
 it("passes ADRs that each have their own number", { timeout: 1000 }, () => {
   expect.hasAssertions();
 
   expect(duplicateNumbers(["docs/adr/0033-limits.md", "docs/adr/0034-the-hook.md"])).toStrictEqual([]);
+});
+
+it("names a ticket's new ADR whose number origin/v1 has since given another ADR", { timeout: 1000 }, () => {
+  expect.hasAssertions();
+
+  const taken = takenOnV1({
+    added: ["docs/adr/0034-mine.md", "docs/adr/0035-also-mine.md"],
+    v1: ["docs/adr/0033-limits.md", "docs/adr/0034-theirs.md", "docs/adr/0035-and-theirs.md"],
+  });
+
+  expect(taken).toStrictEqual([
+    "docs/adr/0034-mine.md takes ADR number 0034, which origin/v1 already gives docs/adr/0034-theirs.md. Renumber it to 0036, past origin/v1's highest, and fix every link to it.",
+    "docs/adr/0035-also-mine.md takes ADR number 0035, which origin/v1 already gives docs/adr/0035-and-theirs.md. Renumber it to 0037, past origin/v1's highest, and fix every link to it.",
+  ]);
+});
+
+it("passes new ADRs that origin/v1 already holds as they are, or whose numbers it hasn't used", {
+  timeout: 1000,
+}, () => {
+  expect.hasAssertions();
+
+  expect(
+    takenOnV1({
+      added: ["docs/adr/0034-landed.md", "docs/adr/0035-mine.md"],
+      v1: ["docs/adr/0033-limits.md", "docs/adr/0034-landed.md"],
+    }),
+  ).toStrictEqual([]);
 });

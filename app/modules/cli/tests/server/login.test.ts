@@ -3,6 +3,7 @@ import type { CliResult, CommandLineNeeds, TestCookoutService, TestIdentity } fr
 import {
   TestCookout,
   answer,
+  cliLogIn,
   commandLineServices,
   runCookout,
   runCookoutWhile,
@@ -15,6 +16,7 @@ import { isUserCode } from "../../../logins/index.ts";
 const PERMISSIONS = 0o1000;
 const PRIVATE_FILE = 0o600;
 const SHARED_FILE = 0o644;
+const WINDOWS_HOST = { cookout: [], osRelease: "", platform: "win32", uid: 0, wslConf: "" } as const;
 const ONE_AT_A_TIME = { concurrency: 1 } as const;
 
 type Env = Readonly<Record<string, string>>;
@@ -31,7 +33,7 @@ type SetupNeeds = CommandLineNeeds | TestCookout | Scope.Scope;
 
 const encoder = new TextEncoder();
 
-function logIn(env: Env, token: string): Effect.Effect<CliResult, never, CommandLineNeeds> {
+function logInWithToken(env: Env, token: string): Effect.Effect<CliResult, never, CommandLineNeeds> {
   const stdin = Stdio.layerTest({ stdin: Stream.make(encoder.encode(`${token}\n`)) });
   return runCookout({ args: ["login", "--token"], env }).pipe(Effect.provide(stdin));
 }
@@ -40,20 +42,14 @@ function run(env: Env, ...args: readonly string[]): Effect.Effect<CliResult, nev
   return runCookout({ args, env });
 }
 
-const POLL_SECONDS = 2;
 const EXPIRY_SECONDS = 60;
 
 function codeIn(prompt: string): string {
   return Option.getOrThrow(Arr.findFirst(Str.split(prompt, /[\s,]+/u), isUserCode));
 }
 
-function logInByBrowser(env: Env, ada: TestIdentity): Effect.Effect<CliResult, never, CommandLineNeeds | Scope.Scope> {
-  return runCookoutWhile({
-    args: ["login"],
-    env,
-    tickSeconds: POLL_SECONDS,
-    whileRunning: (prompt) => answer(() => ada.client.approveLogin(codeIn(prompt))),
-  });
+function logIn(env: Env, ada: TestIdentity): Effect.Effect<CliResult, never, CommandLineNeeds | Scope.Scope> {
+  return cliLogIn({ approver: ada, env });
 }
 
 const setUp: Effect.Effect<LoginSetup, never, SetupNeeds> = Effect.gen(function* makeConfigFolder() {
@@ -66,29 +62,47 @@ const setUp: Effect.Effect<LoginSetup, never, SetupNeeds> = Effect.gen(function*
   return { ada, cookout, env: { COOKOUT_URL: cookout.url, XDG_CONFIG_HOME: folder }, file, folder };
 });
 
-const loggedIn: Effect.Effect<LoginSetup, never, SetupNeeds> = Effect.tap(setUp, ({ ada, env }) =>
-  logIn(env, ada.token),
+const loggedIn: Effect.Effect<LoginSetup, never, SetupNeeds> = Effect.tap(setUp, ({ ada, env }) => logIn(env, ada));
+
+const FOLDER_MISSING: unknown = expect.stringContaining('"code":"config_folder_missing"');
+const UNSAFE: unknown = expect.stringContaining('"code":"credentials_unsafe"');
+const CLI_ERROR: unknown = expect.stringContaining('"code":"cli_error"');
+
+it.effect("login --token exits 1 saying to run cookout login, with any token or none, and stores nothing", () =>
+  Effect.gen(function* tokenLoginGone() {
+    const { ada, cookout, env, file } = yield* setUp;
+    const fs = yield* FileSystem.FileSystem;
+    const aide = yield* cookout.createIdentity("release-bot", { owner: "matt" });
+
+    const results = yield* Effect.all(
+      [logInWithToken(env, ada.token), logInWithToken(env, aide.token), logInWithToken(env, "")],
+      ONE_AT_A_TIME,
+    );
+    const stored = yield* Effect.orDie(fs.exists(file));
+    const gone = { exitCode: 1, stderrJson: { error: { code: "token_login_gone" } } };
+
+    expect(results).toMatchObject([gone, gone, gone]);
+    expect(Arr.every(results, ({ stderr }) => Str.includes("Run cookout login")(stderr))).toBe(true);
+    expect(stored).toBe(false);
+  }).pipe(Effect.provide([testCookout(), commandLineServices])),
 );
 
-it.effect("login --token keeps a human's token, and later commands act as that human", () =>
+it.effect("login keeps a login for ada, and later commands act as her", () =>
   Effect.gen(function* loginAsAda() {
     const { ada, cookout, env } = yield* setUp;
     yield* answer(() => ada.client.createChannel({ name: "grill" }));
 
+    const login = yield* logIn(env, ada);
     const results = yield* Effect.all(
-      [logIn(env, ada.token), run(env, "whoami"), run(env, "message", "post", "grill", "hello")],
+      [run(env, "whoami"), run(env, "message", "post", "grill", "hello")],
       ONE_AT_A_TIME,
     );
 
-    expect(results).toMatchObject([
+    expect([login, ...results]).toMatchObject([
       { exitCode: 0, stdoutJson: { identity: { name: "ada" }, url: cookout.url } },
       { exitCode: 0, stdoutJson: { identity: { name: "ada" }, source: "login" } },
       { exitCode: 0, stdoutJson: { message: { author: { name: "ada" } } } },
     ]);
-
-    const [login] = results;
-
-    expect(login.stdout).not.toContain(ada.token);
   }).pipe(Effect.provide([testCookout(), commandLineServices])),
 );
 
@@ -98,7 +112,7 @@ it.effect("the credentials file is mode 600 and keeps one Login per server, and 
     const fs = yield* FileSystem.FileSystem;
     const second = yield* cookout.startSecondServer;
     const other = { ...env, COOKOUT_URL: second.url };
-    yield* logIn(other, ada.token);
+    yield* logIn(other, ada);
     const info = yield* Effect.orDie(fs.stat(file));
 
     const results = yield* Effect.all(
@@ -108,32 +122,11 @@ it.effect("the credentials file is mode 600 and keeps one Login per server, and 
 
     expect(info.mode % PERMISSIONS).toBe(PRIVATE_FILE);
     expect(results).toMatchObject([
-      { exitCode: 0, stdoutJson: { loggedOut: true, revoked: false, url: second.url } },
+      { exitCode: 0, stdoutJson: { loggedOut: true, revoked: true, url: second.url } },
       { exitCode: 0, stdoutJson: { identity: { name: "ada" }, source: "login" } },
       { exitCode: 1, stderrJson: { error: { code: "token_missing" } } },
       { exitCode: 0, stdoutJson: { loggedOut: false, url: second.url } },
     ]);
-  }).pipe(Effect.provide([testCookout(), commandLineServices])),
-);
-
-it.effect("login --token refuses an agent's token, an unknown one or none with exit code 1 and stores nothing", () =>
-  Effect.gen(function* refusedLogins() {
-    const { cookout, env, file } = yield* setUp;
-    const fs = yield* FileSystem.FileSystem;
-    const bot = yield* cookout.createIdentity("release-bot", { owner: "matt" });
-
-    const results = yield* Effect.all(
-      [logIn(env, bot.token), logIn(env, "not-a-real-token"), logIn(env, "")],
-      ONE_AT_A_TIME,
-    );
-    const stored = yield* Effect.orDie(fs.exists(file));
-
-    expect(results).toMatchObject([
-      { exitCode: 1, stderrJson: { error: { code: "human_only" } } },
-      { exitCode: 1, stderrJson: { error: { code: "token_unknown" } } },
-      { exitCode: 1, stderrJson: { error: { code: "usage" } } },
-    ]);
-    expect(stored).toBe(false);
   }).pipe(Effect.provide([testCookout(), commandLineServices])),
 );
 
@@ -142,10 +135,10 @@ it.effect("with no HOME or XDG_CONFIG_HOME, login is refused and logout has noth
     const { ada, cookout } = yield* setUp;
     const env = { COOKOUT_URL: cookout.url };
 
-    const results = yield* Effect.all([logIn(env, ada.token), run(env, "logout")], ONE_AT_A_TIME);
+    const results = yield* Effect.all([logIn(env, ada), run(env, "logout")], ONE_AT_A_TIME);
 
     expect(results).toMatchObject([
-      { exitCode: 1, stderrJson: { error: { code: "config_folder_missing" } } },
+      { exitCode: 1, stderr: FOLDER_MISSING },
       { exitCode: 0, stdoutJson: { loggedOut: false } },
     ]);
   }).pipe(Effect.provide([testCookout(), commandLineServices])),
@@ -158,7 +151,7 @@ it.effect("with only HOME set, the Login is kept in ~/.config/cookout/credential
     const path = yield* Path.Path;
     const env = { COOKOUT_URL: cookout.url, HOME: folder };
 
-    const results = yield* Effect.all([logIn(env, ada.token), run(env, "whoami")], ONE_AT_A_TIME);
+    const results = yield* Effect.all([logIn(env, ada), run(env, "whoami")], ONE_AT_A_TIME);
     const stored = yield* Effect.orDie(fs.exists(path.join(folder, ".config", "cookout", "credentials")));
 
     expect(results).toMatchObject([{ exitCode: 0 }, { exitCode: 0, stdoutJson: { source: "login" } }]);
@@ -169,9 +162,9 @@ it.effect("with only HOME set, the Login is kept in ~/.config/cookout/credential
 it.effect("COOKOUT_TOKEN wins over the Login, and whoami says so", () =>
   Effect.gen(function* tokenWins() {
     const { cookout, env } = yield* loggedIn;
-    const bot = yield* cookout.createIdentity("release-bot", { owner: "matt" });
+    const aide = yield* cookout.createIdentity("release-bot", { owner: "matt" });
 
-    const whoami = yield* run({ ...env, COOKOUT_TOKEN: bot.token }, "whoami");
+    const whoami = yield* run({ ...env, COOKOUT_TOKEN: aide.token }, "whoami");
 
     expect(whoami).toMatchObject({
       exitCode: 0,
@@ -192,22 +185,28 @@ it.effect.each(harnesses)("inside a harness (%o) the Login is never sent: the ve
   }).pipe(Effect.provide([testCookout(), commandLineServices])),
 );
 
-it.effect("the CLI refuses a credentials file others can read with credentials_unsafe", () =>
-  Effect.gen(function* sharedCredentials() {
-    const { ada, env, file } = yield* loggedIn;
-    const fs = yield* FileSystem.FileSystem;
-    yield* Effect.orDie(fs.chmod(file, SHARED_FILE));
+it.effect(
+  "the CLI refuses a credentials file others can read with credentials_unsafe, except on Windows, which has no POSIX modes",
+  () =>
+    Effect.gen(function* sharedCredentials() {
+      const { ada, env, file } = yield* loggedIn;
+      const fs = yield* FileSystem.FileSystem;
+      yield* Effect.orDie(fs.chmod(file, SHARED_FILE));
 
-    const results = yield* Effect.all([run(env, "whoami"), logIn(env, ada.token)], ONE_AT_A_TIME);
+      const results = yield* Effect.all(
+        [run(env, "whoami"), logIn(env, ada), runCookout({ args: ["whoami"], env, runnerHost: WINDOWS_HOST })],
+        ONE_AT_A_TIME,
+      );
 
-    expect(results).toMatchObject([
-      { exitCode: 1, stderrJson: { error: { code: "credentials_unsafe" } } },
-      { exitCode: 1, stderrJson: { error: { code: "credentials_unsafe" } } },
-    ]);
-  }).pipe(Effect.provide([testCookout(), commandLineServices])),
+      expect(results).toMatchObject([
+        { exitCode: 1, stderrJson: { error: { code: "credentials_unsafe" } } },
+        { exitCode: 1, stderr: UNSAFE },
+        { exitCode: 0, stdoutJson: { identity: { name: "ada" }, source: "login" } },
+      ]);
+    }).pipe(Effect.provide([testCookout(), commandLineServices])),
 );
 
-it.effect("login --token whose config folder can't be made fails with cli_error", () =>
+it.effect("login whose config folder can't be made fails with cli_error", () =>
   Effect.gen(function* configFolderIsAFile() {
     const { ada, cookout, folder } = yield* setUp;
     const fs = yield* FileSystem.FileSystem;
@@ -215,9 +214,9 @@ it.effect("login --token whose config folder can't be made fails with cli_error"
     const notAFolder = path.join(folder, "not-a-folder");
     yield* Effect.orDie(fs.writeFileString(notAFolder, ""));
 
-    const refused = yield* logIn({ COOKOUT_URL: cookout.url, XDG_CONFIG_HOME: notAFolder }, ada.token);
+    const refused = yield* logIn({ COOKOUT_URL: cookout.url, XDG_CONFIG_HOME: notAFolder }, ada);
 
-    expect(refused).toMatchObject({ exitCode: 1, stderrJson: { error: { code: "cli_error" } } });
+    expect(refused).toMatchObject({ exitCode: 1, stderr: CLI_ERROR });
   }).pipe(Effect.provide([testCookout(), commandLineServices])),
 );
 
@@ -233,15 +232,19 @@ it.effect("a credentials file that isn't one is credentials_damaged", () =>
   }).pipe(Effect.provide([testCookout(), commandLineServices])),
 );
 
-it.effect("login prints a link and a code, and once ada approves it, later commands act as ada", () =>
+it.effect("login prints the approval address and the code, never a link holding it, then acts as ada", () =>
   Effect.gen(function* browserLogin() {
     const { ada, cookout, env } = yield* setUp;
 
-    const login = yield* logInByBrowser(env, ada);
+    const login = yield* logIn(env, ada);
     const whoami = yield* run(env, "whoami");
+    const code = codeIn(login.stderr);
+    const prompt = `Open ${cookout.url}/#/approve on a device where you're logged in and type the code ${code}`;
 
     expect(login).toMatchObject({ exitCode: 0, stdoutJson: { identity: { name: "ada" }, url: cookout.url } });
-    expect(login.stderr).toMatch(new RegExp(`^Open ${cookout.url}/#/approve/[A-Z0-9-]{9} and check`, "u"));
+    expect(Str.startsWith(prompt)(login.stderr)).toBe(true);
+    expect(login.stderr).toContain(`or run \`cookout login approve ${code}\` there.`);
+    expect(login.stderr).not.toMatch(new RegExp(`://\\S*${code}`, "u"));
     expect(whoami).toMatchObject({ exitCode: 0, stdoutJson: { identity: { name: "ada" }, source: "login" } });
   }).pipe(Effect.provide([testCookout(), commandLineServices])),
 );
@@ -271,8 +274,8 @@ it.effect("two machines logged in by browser both act as ada, and logout revokes
     const fs = yield* FileSystem.FileSystem;
     const otherFolder = yield* Effect.orDie(fs.makeTempDirectoryScoped({ prefix: "cookout-config-" }));
     const second = { ...first.env, XDG_CONFIG_HOME: otherFolder };
-    yield* logInByBrowser(first.env, first.ada);
-    yield* logInByBrowser(second, first.ada);
+    yield* logIn(first.env, first.ada);
+    yield* logIn(second, first.ada);
 
     const results = yield* Effect.all(
       [run(first.env, "logout"), run(first.env, "whoami"), run(second, "whoami")],

@@ -2,7 +2,7 @@ import type { AgentIdentity, DisplayName, HumanIdentity, IdentityName } from "..
 import { DateTime, Effect, Predicate } from "effect";
 import type { JoinCodeRedemption, StorageUnavailable } from "../../../storage/server.ts";
 import type { JoinCodeResponse, RedeemJoinCodeRequest, RedeemJoinCodeResponse } from "../../join-codes.ts";
-import { agentSessionLive, identityDeactivated } from "./refusals.ts";
+import { agentSessionLive, feederRefused, identityDeactivated, withParent } from "./refusals.ts";
 import type { Description } from "../../../identities/client.ts";
 import type { On } from "./join.ts";
 import type { Refusal } from "../../../http/index.ts";
@@ -87,11 +87,10 @@ function newAgentOf(asked: NewAgent, createdAt: AgentIdentity["createdAt"]): Eff
   return Effect.succeed({ ...agent, description });
 }
 
-function agentCreator({ publishIdentity, secrets, storage }: On) {
+function agentCreator({ publishIdentity, storage }: On) {
   return (agent: AgentIdentity): Fails<void> =>
     Effect.gen(function* createOwnedAgent() {
-      const identityHash = yield* Effect.flatMap(secrets.newToken, secrets.hashToken);
-      const created = yield* storage.createIdentity(agent, identityHash);
+      const created = yield* storage.createIdentity(agent);
       if (created !== "created") {
         return yield* Effect.fail(createRefusal(created, agent.name));
       }
@@ -114,7 +113,7 @@ function creator(on: On): JoinCodes["createJoinCode"] {
       const joinCode = yield* secrets.newToken;
       const codeHash = yield* secrets.hashToken(joinCode);
       const expiresAt = isoTimeOf(DateTime.add(now, { minutes: joinCodeLifetimeMinutes }));
-      yield* storage.addJoinCode({ agent: agent.name, codeHash, createdAt, expiresAt });
+      yield* Effect.flatMap(withParent({ agent: agent.name, codeHash, createdAt, expiresAt }), storage.addJoinCode);
       return { expiresAt, identity: agent, joinCode };
     });
 }
@@ -128,6 +127,9 @@ function answerOf(
   }
   if (redemption.status === "deactivated") {
     return Effect.fail(identityDeactivated(redemption.identity));
+  }
+  if (redemption.status === "feeder") {
+    return Effect.fail(feederRefused(redemption.identity));
   }
   if (redemption.status === "live") {
     return Effect.fail(agentSessionLive(redemption));

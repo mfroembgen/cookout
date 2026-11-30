@@ -1,22 +1,29 @@
 /**
  * Messages on the backend: the `Messages` service over `Storage`, and the
  * routes that post a message, get a thread from any message in it, page
- * back through a channel and search every channel by words. `Messages` also publishes each message the moment
+ * back through a channel, search every channel by words and delete a message.
+ * Deleting is a soft delete: its author may delete a message and an admin
+ * anyone's, but an agent only its own; a top-level message takes its whole
+ * thread with it. The rows stay in storage with when and by whom, and every
+ * read leaves them out: the channel page and the thread (counting only live
+ * replies), search, the open threads list, the Inbox, receipts, Reactions and
+ * Attachments. `Messages` also publishes each message the moment
  * it is stored to an in-process hub, which `posted` subscribes to, for live
  * updates. The author's name and owner are copied onto each
  * message, so they survive the identity being deleted. Routes sit behind the
  * server's token gate.
  */
-import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import {
-  ListMessagesQuerySchema,
+  DeletedMessageResponseSchema,
   ListMessagesResponseSchema,
   MessageResponseSchema,
   ReactionsResponseSchema,
+  SetThreadTitleRequestSchema,
   ThreadResponseSchema,
   TopLevelMessageResponseSchema,
 } from "./lib/server/wire.ts";
-import { channelMessagesPath, closedPath, reactionPath, threadPath } from "./index.ts";
+import { HttpServerRequest, HttpServerResponse } from "effect/http";
+import { closedPath, messagePath, reactionPath, threadPath, titlePath } from "./index.ts";
 import { listingResponseSchemas, listingRoutes } from "./lib/server/listings.ts";
 import { Caller } from "../identities/server.ts";
 import { Effect } from "effect";
@@ -27,7 +34,6 @@ import { postRoutes } from "./lib/server/routes.ts";
 import { threadIdOf } from "./lib/server/refusals.ts";
 
 const ALL_ERRORS = { errors: "all" } as const;
-const PATH_BASE = "http://cookout.invalid";
 const DIGITS = /^\d+$/u;
 
 const threadRoute: Route<Messages> = {
@@ -61,22 +67,6 @@ function reactionRoute(method: "PUT" | "DELETE", change: ReactionChange): Route<
   };
 }
 
-const pageRoute: Route<Messages> = {
-  handle: (params) =>
-    Effect.gen(function* channelPageRoute() {
-      const request = yield* HttpServerRequest.HttpServerRequest;
-      const search = HttpServerRequest.searchParamsFromURL(new URL(request.url, PATH_BASE));
-      const query = yield* HttpServerRequest.schemaSearchParams(ListMessagesQuerySchema, ALL_ERRORS).pipe(
-        Effect.provideService(HttpServerRequest.ParsedSearchParams, search),
-      );
-      const messages = yield* Messages;
-      const page = yield* messages.page(String(params["name"]), query);
-      return yield* HttpServerResponse.schemaJson(ListMessagesResponseSchema)(page);
-    }),
-  method: "GET",
-  path: channelMessagesPath,
-};
-
 const closeRoute: Route<Caller | Messages> = {
   handle: (params) =>
     Effect.gen(function* closeThreadRoute() {
@@ -88,6 +78,35 @@ const closeRoute: Route<Caller | Messages> = {
     }),
   method: "PUT",
   path: closedPath,
+  segments: { id: (segment) => DIGITS.test(segment) },
+};
+
+const titleRoute: Route<Caller | Messages> = {
+  handle: (params) =>
+    Effect.gen(function* setThreadTitleRoute() {
+      const id = yield* threadIdOf(String(params["id"]));
+      const { title } = yield* HttpServerRequest.schemaBodyJson(SetThreadTitleRequestSchema, ALL_ERRORS);
+      const caller = yield* Caller;
+      const messages = yield* Messages;
+      const answer = yield* messages.setThreadTitle(caller, id, title);
+      return yield* HttpServerResponse.schemaJson(TopLevelMessageResponseSchema)(answer);
+    }),
+  method: "PUT",
+  path: titlePath,
+  segments: { id: (segment) => DIGITS.test(segment) },
+};
+
+const deleteRoute: Route<Caller | Messages> = {
+  handle: (params) =>
+    Effect.gen(function* deleteMessageRoute() {
+      const id = yield* threadIdOf(String(params["id"]));
+      const caller = yield* Caller;
+      const messages = yield* Messages;
+      const answer = yield* messages.deleteMessage(caller, id);
+      return yield* HttpServerResponse.schemaJson(DeletedMessageResponseSchema)(answer);
+    }),
+  method: "DELETE",
+  path: messagePath,
   segments: { id: (segment) => DIGITS.test(segment) },
 };
 
@@ -133,11 +152,12 @@ export { ListMessagesQuerySchema as PageQuerySchema } from "./lib/server/wire.ts
 export const messageRoutes: readonly Route<ListingNeeds>[] = [
   ...postRoutes,
   threadRoute,
-  pageRoute,
   reactionRoute("PUT", (messages) => messages.react),
   reactionRoute("DELETE", (messages) => messages.unreact),
   closeRoute,
+  titleRoute,
   reopenRoute,
+  deleteRoute,
   ...listingRoutes,
 ];
 
@@ -146,6 +166,9 @@ export const messageRoutes: readonly Route<ListingNeeds>[] = [
  * answer's types live in the search module.
  */
 export { searchResponseSchemas } from "./lib/server/listings.ts";
+
+/** The response Schema of deleting a message, for the SDK's generated validators; its type lives in `client.ts`. */
+export const messageDeleteResponseSchemas = { DeletedMessageResponse: DeletedMessageResponseSchema };
 
 /** The response Schemas of the message routes, for the SDK's generated validators. */
 export const messageResponseSchemas = {

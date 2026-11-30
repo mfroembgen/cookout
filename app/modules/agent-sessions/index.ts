@@ -4,6 +4,7 @@
  * token, a bearer token that acts as the agent for one session (Matt, 2026-11-23, mattpocock/cookout#114).
  */
 import type { IdentityName, Token } from "../identities/index.ts";
+import type { ApprovalRequestDetails } from "../logins/index.ts";
 import type { IsoTime } from "../time/index.ts";
 
 /** `POST /v1/agent-session` joins (issues an agent session token); `DELETE /v1/agent-session` leaves (revokes it). */
@@ -125,7 +126,9 @@ export const agentSessionExpired = "agent_session_expired";
  * `display_name_on_existing_agent` (a display name sent to join an agent that already exists),
  * the 403 `not_brought_in` (an agent approves a join for an existing agent it didn't bring in, #370), the 404
  * `agent_join_request_not_found` (an agent join request expired, was collected, or never existed), the 404
- * `agent_not_found` (an agent join request names no active agent: a join request never creates one, #461), and the
+ * `agent_not_found` (an agent join request names no active agent: a join request never creates one, #461), the 403
+ * `agent_join_request_denied` (collecting an agent join request that someone who could approve it dismissed, #586),
+ * and the
  * 401s any request sent with an ended agent session token gets, and the 404 `join_code_not_found` (a join code that
  * was used, expired or never issued).
  */
@@ -142,6 +145,7 @@ export const agentSessionErrorCodes = [
   "join_code_not_found",
   "not_brought_in",
   "agent_not_found",
+  "agent_join_request_denied",
   agentSessionRevoked,
   agentSessionExpired,
 ] as const;
@@ -168,13 +172,11 @@ export const agentJoinRequestPath = "/v1/agent-join-requests/:code";
 export const agentJoinRequestApprovalPath = "/v1/agent-join-requests/:code/approval";
 
 /**
- * The approval page's path on the server for an agent join request's user code.
- * @param userCode The request's user code.
- * @returns The path, such as `/#/approve-join/WDJB-MJHT`.
+ * `PUT /v1/agent-join-requests/:code/denial`: dismisses the pending request, for anyone who could approve it as the
+ * agent it asked for (#586); approving that would join `<caller>/<name>` instead is 403 `not_owner`. It leaves every
+ * approver's list, and its collect is then 403 `agent_join_request_denied`.
  */
-export function agentJoinApprovalPathOf(userCode: string): string {
-  return `/#/approve-join/${userCode}`;
-}
+export const agentJoinRequestDenialPath = "/v1/agent-join-requests/:code/denial";
 
 /** The body of `POST /v1/agent-join-requests`: the agent to join as, the box's host and the idle expiry it asks for. */
 export interface StartAgentJoinRequest {
@@ -187,6 +189,9 @@ export interface StartAgentJoinRequest {
   /** The session URL of the session the approved join issues, as `join` takes it. */
   readonly sessionUrl?: string;
 }
+
+/** The approval page's path, which an agent join request shares with a login request and which holds no code (#905). */
+export { approvalPath as agentJoinApprovalPath } from "../logins/index.ts";
 
 /** A started agent join request. Only `requestId` collects the agent session token, and it is shown this once. */
 export interface AgentJoinRequestStartedResponse {
@@ -202,7 +207,7 @@ export type AgentJoinCollectedResponse =
   | { readonly status: "approved"; readonly agentSession: AgentSessionResponse };
 
 /** An agent join request as the human viewing it would approve it. */
-export interface AgentJoinRequestView {
+export interface AgentJoinRequestView extends ApprovalRequestDetails {
   readonly userCode: string;
   readonly host: string;
   readonly expiresAt: IsoTime;
@@ -222,6 +227,12 @@ export interface AgentJoinRequestView {
 /** The answer to showing or approving an agent join request. */
 export interface AgentJoinRequestResponse {
   readonly agentJoinRequest: AgentJoinRequestView;
+}
+
+/** The answer to dismissing an agent join request. */
+export interface DenyAgentJoinResponse {
+  readonly userCode: string;
+  readonly denied: true;
 }
 
 /** The body of approving an agent join request. */
@@ -251,4 +262,9 @@ export interface AgentJoinCalls {
     userCode: string,
     approval?: ApproveAgentJoinRequest,
   ) => Promise<AgentJoinRequestResponse>;
+  /**
+   * `PUT /v1/agent-join-requests/:code/denial`: dismisses a pending request, for anyone who could approve it. The
+   * waiting `cookout join` is refused with 403 `agent_join_request_denied`.
+   */
+  readonly denyAgentJoin: (userCode: string) => Promise<DenyAgentJoinResponse>;
 }

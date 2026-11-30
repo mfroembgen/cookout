@@ -4,7 +4,14 @@ import type { Author, JsonValue, Message, MessageId, MessageResponse } from "../
 import type { Harness, Identity } from "../../../identities/index.ts";
 import type { NewMessage, ScheduledRun, Storage, StorageUnavailable } from "../../../storage/server.ts";
 import type { PubSub, Scope } from "effect";
-import { closeWithoutReplyTo, messageNotFound, replyInOtherChannel, seenWithoutReplyTo } from "./refusals.ts";
+import {
+  closeWithoutReplyTo,
+  messageNotFound,
+  replyInOtherChannel,
+  seenWithoutReplyTo,
+  threadDeleted,
+  titleOnReply,
+} from "./refusals.ts";
 import type { ChannelName } from "../../../channels/index.ts";
 import type { Refusal } from "./refusals.ts";
 import { channelNotFound } from "../../../channels/server.ts";
@@ -19,12 +26,13 @@ interface PostMessage {
   readonly data?: JsonValue;
   readonly replyTo?: MessageId;
   readonly close?: true;
+  readonly title?: string;
   readonly harness?: Harness;
   readonly seen?: MessageId;
   readonly attachments?: Post["attachments"];
 }
 
-type Refused = "channel_not_found" | "reply_to_not_found" | "reply_in_other_channel";
+type Refused = "channel_not_found" | "reply_to_not_found" | "reply_in_other_channel" | "thread_deleted";
 
 type Fails<Value> = Effect.Effect<Value, Refusal | StorageUnavailable>;
 
@@ -72,13 +80,18 @@ function withHarness(message: NewMessage, harness: Harness | undefined): NewMess
   return { ...message, harness };
 }
 
+function withTitle(message: NewMessage, title: string | undefined): NewMessage {
+  if (Predicate.isUndefined(title) || Str.isEmpty(title)) {
+    return message;
+  }
+  return { ...message, title };
+}
+
 function newMessage(author: Identity, posting: PostMessage, createdAt: NewMessage["createdAt"]): NewMessage {
-  const { close, harness, channel, data, replyTo, text } = posting;
+  const { close, harness, channel, data, replyTo, text, title } = posting;
   const mentions = Arr.filter(mentionedNames(text), isIdentityName);
-  const fields = withClose(
-    withHarness({ author: authorOf(author), channel, createdAt, mentions, text }, harness),
-    close,
-  );
+  const harnessed = withHarness({ author: authorOf(author), channel, createdAt, mentions, text }, harness);
+  const fields = withTitle(withClose(harnessed, close), title);
   if (Predicate.isUndefined(data)) {
     return withReplyTo(fields, replyTo);
   }
@@ -91,6 +104,9 @@ function refusalOf(status: Refused, message: PostMessage): Refusal {
   }
   if (status === "reply_to_not_found") {
     return messageNotFound(String(message.replyTo));
+  }
+  if (status === "thread_deleted") {
+    return threadDeleted(message);
   }
   return replyInOtherChannel(message);
 }
@@ -113,9 +129,9 @@ function withAttachments(message: NewMessage, { attachments }: StoredFiles): New
   return message;
 }
 
-function unfitRefusal({ close, replyTo, seen }: PostMessage): Option.Option<Refusal> {
+function unfitRefusal({ close, replyTo, seen, title }: PostMessage): Option.Option<Refusal> {
   if (Predicate.isNotUndefined(replyTo)) {
-    return Option.none();
+    return Option.map(Option.fromUndefinedOr(title), () => titleOnReply);
   }
   if (Predicate.isNotUndefined(close)) {
     return Option.some(closeWithoutReplyTo);
@@ -139,8 +155,21 @@ function appendedOr(message: PostMessage): (result: Appended) => Fails<AppendedO
   };
 }
 
-function answerTo(result: AppendedOk): MessageResponse {
-  return { message: result.message, unknownMentions: unknownMentionsIn(result.message) };
+function namesFeeder(storage: Storage["Service"], name: string): Fails<boolean> {
+  if (!isIdentityName(name)) {
+    return Effect.succeed(false);
+  }
+  return Effect.map(
+    storage.findIdentityByName(name),
+    (found) => Predicate.isNotUndefined(found) && found.kind === "agent" && found.feeder === true,
+  );
+}
+
+function answerTo(storage: Storage["Service"], message: Message): Fails<MessageResponse> {
+  return Effect.map(
+    Effect.filter(unknownMentionsIn(message), (name) => Effect.map(namesFeeder(storage, name), (fed) => !fed)),
+    (unknownMentions: readonly string[]) => ({ message, unknownMentions }),
+  );
 }
 
 function postWith(posting: Posting): (author: Identity, message: PostMessage) => Fails<MessageResponse> {
@@ -158,7 +187,7 @@ function postWith(posting: Posting): (author: Identity, message: PostMessage) =>
         Effect.flatMap(appendedOr(rest)),
         Effect.onError(() => files.remove),
       );
-      return answerTo(result);
+      return yield* answerTo(posting.storage, result.message);
     });
 }
 

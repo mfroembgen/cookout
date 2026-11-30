@@ -3,7 +3,7 @@ interface Screen {
   readonly hash: string;
   readonly click?: string;
   readonly clickIn?: string;
-  readonly choose?: string;
+  readonly send?: string;
   readonly fill?: readonly (readonly [label: string, value: string])[];
   readonly attach?: "pending" | "refused";
   readonly focus?: string;
@@ -52,6 +52,7 @@ const SCREENS: readonly Screen[] = [
     text: "Marked as read",
   },
   { hash: "#/channels/general", name: "channel", text: "Lunch at 12:30." },
+  { hash: "#/channels/general", name: "titled-thread", text: "Flaky login test" },
   {
     focus: 'article:has-text("Lunch at 12:30.")',
     hash: "#/channels/general",
@@ -140,19 +141,20 @@ const SCREENS: readonly Screen[] = [
   { admin: true, hash: "#/people/release-bot", name: "admin-profile", text: "Transfer to (a human's name)" },
   { admin: true, hash: "#/people/old-deploy-bot", name: "admin-deactivated", text: "Reactivate" },
   { admin: true, click: "Deactivate", hash: "#/people/release-bot", name: "confirm", text: "reactivate it later" },
-  { hash: "#/settings", name: "settings", text: "System" },
+  { hash: "#/settings", name: "settings", text: "Send a login link" },
+  { hash: "#/settings/appearance", name: "settings-appearance", text: "Wrap code" },
+  { hash: "#/settings/session", name: "settings-sessions", text: "This browser" },
+  { click: "Create an agent", hash: "#/people", name: "create-agent", text: "Its harness joins" },
   { click: "New channel", hash: "#/channels/general", name: "new-channel", text: "Lowercase letters" },
   {
-    choose: "Schedule…",
-    click: "Post later",
     fill: [
-      ["Text", "@grace the deploy window opens now"],
       ["Date", "2099-06-01"],
       ["Time", "09:30"],
       ["Time zone", "Europe/London"],
     ],
     hash: "#/channels/general",
     name: "schedule",
+    send: "/schedule @grace the deploy window opens now",
     text: "1 Jun 2099, 09:30",
   },
   { click: "Open the sidebar", hash: "#/channels/general", name: "narrow", narrow: true, text: "#deploys" },

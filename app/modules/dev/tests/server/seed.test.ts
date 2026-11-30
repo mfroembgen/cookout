@@ -33,7 +33,7 @@ function textOf(posted: readonly Message[], id: MessageId): string {
 
 function seeded(cookout: TestCookoutService): Effect.Effect<typeof SeedOutput.Type, never, CommandLineNeeds> {
   return Effect.gen(function* seedTheCookout() {
-    const env = { COOKOUT_TOKEN: cookout.adminToken, COOKOUT_URL: cookout.url };
+    const env = { COOKOUT_TOKEN: cookout.adminSession, COOKOUT_URL: cookout.url };
     const { stdoutJson } = yield* runDev({ args: ["seed"], env });
     if (isSeedOutput(stdoutJson)) {
       return stdoutJson;
@@ -76,6 +76,24 @@ it.effect("the seed makes humans, and agents with owners, each with a working to
       "release-bot",
       "triage-agent",
     ]);
+  }).pipe(Effect.provide([testCookout(), commandLineServices])),
+);
+
+it.effect("the seed logs each person in by a session, which their printed token is", () =>
+  Effect.gen(function* seededSessions() {
+    const cookout = yield* TestCookout;
+    const board = yield* seeded(cookout);
+    const people = Arr.filter(board.identities, ({ identity }) => ["ada", "grace"].includes(identity.name));
+    const sessions = yield* Effect.forEach(
+      people,
+      ({ token }) => answer(() => cookout.clientFor(token).listSessions()),
+      { concurrency: 1 },
+    );
+
+    expect(Arr.map(people, ({ identity }) => identity.name)).toStrictEqual(["ada", "grace"]);
+    expect(
+      Arr.map(sessions, (listed) => Arr.map(listed.sessions, ({ current, kind }) => [kind, current])),
+    ).toStrictEqual([[["web", true]], [["web", true]]]);
   }).pipe(Effect.provide([testCookout(), commandLineServices])),
 );
 
@@ -154,9 +172,6 @@ it.effect("the seed leaves a mention, a followed thread, a subscribed channel an
           [onIt, ["followed-thread"]],
           [question, ["followed-thread"]],
           [thanks, ["followed-thread"]],
-          ["/rollback", ["subscribed-channel"]],
-          ["Picked up the 1.4.1 build.", ["subscribed-channel"]],
-          [retired, ["subscribed-channel"]],
         ],
       ],
       [
@@ -239,7 +254,7 @@ it.effect("the seed prints the ID of every message it posts, by name", () =>
       graceReply: question,
       lunch: "Lunch at 12:30.",
       mentionOfGrace: mention,
-      oldBotPost: retired,
+      oldAgentPost: retired,
       releaseNotes:
         "Notes for **1.4.2**:\n- the `login` test is _fixed_\n- ~~flaky~~ green\n\nDetails: https://github.com/mattpocock/cookout/issues/150",
       rollbackCall: "/rollback",

@@ -28,9 +28,21 @@ async function subscribedReader(channel: string, ...others: readonly string[]): 
   return { poster: poster.client, reader: reader.client };
 }
 
+const OWN_LOGIN = "New login from a login link";
+
+function listedRows(label: string): readonly HTMLElement[] {
+  const rows: HTMLElement[] = [];
+  for (const row of within(screen.getByRole("list", { name: label })).getAllByRole("listitem")) {
+    if (!row.textContent.includes(OWN_LOGIN)) {
+      rows.push(row);
+    }
+  }
+  return rows;
+}
+
 function rowsOf(label: string): readonly string[] {
   const rows: string[] = [];
-  for (const row of within(screen.getByRole("list", { name: label })).getAllByRole("listitem")) {
+  for (const row of listedRows(label)) {
     const [link = row] = within(row).getAllByRole("link");
     rows.push(`${link.getAttribute("href") ?? ""} ${row.textContent}`);
   }
@@ -58,4 +70,4 @@ async function inboxOpened({ author, hash = "#/inbox", reader, ...opening }: Inb
   return { answered, unmount };
 }
 
-export { type InboxReader, type OpenedInbox, inboxOpened, rowsOf, subscribedReader };
+export { type InboxReader, type OpenedInbox, inboxOpened, listedRows, rowsOf, subscribedReader };

@@ -1,4 +1,3 @@
-import type { AdminNameIsAgent, OidcSettings } from "../../../identities/server.ts";
 import {
   Array as Arr,
   Cause,
@@ -8,37 +7,46 @@ import {
   Layer,
   Option,
   Predicate,
-  Redacted,
   Schema,
   String as Str,
 } from "effect";
-import { BoardUrl, boardUrlLayer, domainLayers, openRoutes, routes, triggerCallerLive } from "./route-list.ts";
-import { Command, Flag } from "effect/cli";
-import { CommandFailed, printLine, refused } from "./output.ts";
-import type { IdentityName, Token } from "../../../identities/index.ts";
-import { PublicUrl, SignInIssuer, adminTokenSet } from "../../../identities/server.ts";
-import type { ServeStorage, ServedStorage } from "./serve-stores.ts";
 import {
-  adminName,
-  adminNameRule,
-  adminToken,
-  adminTokenRule,
+  BoardUrl,
+  boardUrlLayer,
+  domainLayers,
+  oidcRoutes,
+  oidcSettingsFor,
+  openRoutes,
+  routes,
+  triggerCallerLive,
+  withOidcSignIn,
+} from "./route-list.ts";
+import { Command, Flag } from "effect/cli";
+import { CommandFailed, refused } from "./output.ts";
+import type { ServeLayers, ServedStorage } from "./serve-stores.ts";
+import { announced, retiredAdminSettingWarned, storageUnavailable } from "./serve-boot.ts";
+import {
+  behindFly,
   databasePath,
   host,
+  oidcEnvironment,
   port,
   publicUrl,
+  retiredAdminSetting,
 } from "../../../config/server.ts";
-import { chosenAssetStore, oidcSettingsOrRefuse, servedStorage } from "./serve-stores.ts";
-
-import { firstAdminName, token } from "../../../identities/index.ts";
+import {
+  chosenAssetStore,
+  otherSecretsKey,
+  secretsCipherOrRefuse,
+  secretsSealed,
+  servedStorage,
+} from "./serve-stores.ts";
 import { httpServer, serverUrl } from "../../../http/server.ts";
+import type { OidcSettings } from "./route-list.ts";
 import type { Serving } from "../../../http/server.ts";
 import { requireTokenWithinLimit } from "./gate.ts";
 
-export type ServeLayers = {
-  readonly storage: ServeStorage;
-  readonly webFolder?: string;
-};
+export type { ServeLayers } from "./serve-stores.ts";
 
 const boardUrlServed = Layer.effectDiscard(
   Effect.gen(function* tellBoardUrlTheServedAddress() {
@@ -48,27 +56,25 @@ const boardUrlServed = Layer.effectDiscard(
   }),
 );
 
-export const cookoutServer = ({
-  adminName: name = firstAdminName,
-  adminToken: admin,
-  oidc,
-  ...serving
-}: Serving & { readonly adminToken: Token; readonly adminName?: IdentityName; readonly oidc?: OidcSettings }) => {
+interface CookoutServing extends Serving {
+  readonly oidc?: OidcSettings | undefined;
+}
+
+export const cookoutServer = ({ oidc, ...serving }: CookoutServing) => {
   const signIn = Option.fromUndefinedOr(oidc);
+  const transformIndex = Option.getOrUndefined(Option.map(signIn, withOidcSignIn));
+  const providerRoutes = Option.match(signIn, { onNone: () => [], onSome: oidcRoutes });
   return Layer.provideMerge(
     boardUrlServed,
-    httpServer(serving, { gated: routes, open: openRoutes(signIn) }, requireTokenWithinLimit),
+    httpServer(
+      { ...serving, transformIndex },
+      { gated: routes, open: [...openRoutes, ...providerRoutes] },
+      requireTokenWithinLimit,
+    ),
   ).pipe(
-    Layer.provideMerge(adminTokenSet({ adminName: name, adminToken: admin })),
     Layer.provideMerge(domainLayers),
     Layer.provideMerge(boardUrlLayer(serving.publicUrl ?? "")),
-    Layer.provideMerge(Layer.succeed(PublicUrl, serving.publicUrl ?? "")),
-    Layer.provideMerge(
-      Layer.succeed(
-        SignInIssuer,
-        Option.map(signIn, ({ issuer }) => issuer),
-      ),
-    ),
+    Layer.provideMerge(secretsSealed),
   );
 };
 
@@ -77,36 +83,6 @@ function webFolderOf({ webFolder }: ServeLayers): Pick<Serving, "webFolder"> {
     onNone: () => ({}),
     onSome: (folder) => ({ webFolder: folder }),
   });
-}
-
-const invalidAdminToken = { code: "admin_token_invalid", message: adminTokenRule };
-
-const adminTokenOrRefuse = Effect.gen(function* readAdminToken() {
-  const value = yield* adminToken;
-  return token(Redacted.value(value));
-}).pipe(Effect.catchTag("ConfigError", () => refused(invalidAdminToken)));
-
-const invalidAdminName = { code: "admin_name_invalid", message: adminNameRule };
-
-const adminNameOrRefuse = adminName.pipe(Effect.catchTag("ConfigError", () => refused(invalidAdminName)));
-
-function adminNameIsAgent({
-  adminName: name,
-}: Pick<AdminNameIsAgent, "adminName">): Effect.Effect<never, CommandFailed> {
-  const agentName = {
-    code: "admin_name_agent",
-    message: `COOKOUT_ADMIN_NAME is ${name}, an agent on this board, and only a human can be an admin. Choose another name.`,
-  };
-  return refused(agentName);
-}
-
-function storageUnavailable(
-  redact: (text: string) => string,
-): (failure: { readonly message: string }) => Effect.Effect<never, CommandFailed> {
-  return ({ message }) => {
-    const unavailable = { code: "storage_unavailable", message: redact(message) };
-    return refused(unavailable);
-  };
 }
 
 const isCommandFailed = Schema.is(CommandFailed);
@@ -167,23 +143,45 @@ function failedToStart(
   };
 }
 
+type Cipher = Effect.Success<typeof secretsCipherOrRefuse>;
+const readOidc = Effect.fnUntraced(function* readOidc(board: string, cipher: Cipher) {
+  const environment = yield* oidcEnvironment;
+  const oidc = oidcSettingsFor({ cipher, environment, publicUrl: board });
+  if (environment.issuer !== "" && Option.isNone(oidc)) {
+    const error = {
+      code: "oidc_config_invalid",
+      message:
+        "OIDC requires a valid COOKOUT_OIDC_ISSUER, COOKOUT_PUBLIC_URL, COOKOUT_OIDC_CLIENT_ID and COOKOUT_OIDC_EMAIL_DOMAIN.",
+    };
+    return yield* refused(error);
+  }
+  return oidc;
+});
+
 const startOn = Effect.fnUntraced(function* startOnStorage(
   layers: ServeLayers,
   listen: Omit<Serving, "webFolder">,
   { path, served }: { readonly path: string; readonly served: ServedStorage },
 ) {
-  const admin = yield* adminTokenOrRefuse;
-  const name = yield* adminNameOrRefuse;
-  const oidc = yield* oidcSettingsOrRefuse(listen.publicUrl ?? "");
+  const cipher = yield* secretsCipherOrRefuse;
+  const oidc = yield* readOidc(listen.publicUrl ?? "", cipher);
+  yield* Effect.flatMap(Effect.orDie(retiredAdminSetting), retiredAdminSettingWarned);
+  const onFly = yield* behindFly;
   const assets = yield* chosenAssetStore(path);
-  const stores = Layer.merge(layers.storage(served.setting), assets);
-  const signIn = Option.match(oidc, { onNone: () => ({}), onSome: (settings) => ({ oidc: settings }) });
-  const server = cookoutServer({ ...listen, ...webFolderOf(layers), ...signIn, adminName: name, adminToken: admin });
-  const services = yield* Layer.build(Layer.provide(server, stores).pipe(Layer.provide(triggerCallerLive))).pipe(
-    Effect.catchTags({ AdminNameIsAgent: adminNameIsAgent, StorageUnavailable: storageUnavailable(served.redact) }),
+  const stores = Layer.merge(layers.storage({ cipher, setting: served.setting }), assets);
+  const server = cookoutServer({
+    ...listen,
+    ...webFolderOf(layers),
+    behindFly: onFly,
+    oidc: Option.getOrUndefined(oidc),
+  });
+  const services = yield* Layer.build(Layer.provideMerge(server, stores).pipe(Layer.provide(triggerCallerLive))).pipe(
+    Effect.catchTags({
+      SecretsKeyMismatch: () => otherSecretsKey,
+      StorageUnavailable: storageUnavailable(served.redact),
+    }),
   );
-  const url = yield* serverUrl.pipe(Effect.provideContext(services));
-  yield* printLine({ database: served.database, listening: url });
+  yield* Effect.provideContext(announced({ publicUrl: listen.publicUrl, served }), services);
 });
 
 const runServer = (layers: ServeLayers, listen: Omit<Serving, "webFolder">, path: string) =>

@@ -1,23 +1,17 @@
 import type { CSSProperties, ReactNode } from "react";
-import type { ActionMenuParts } from "./menu-parts.ts";
-import { CloseLink } from "./close-link.tsx";
-import { PanelAloneLink } from "./panel-alone-link.tsx";
+import { FileDrop } from "./file-drop.tsx";
+import type { FilesHandler } from "./drop-zone.tsx";
 import type { PanelAloneParts } from "./panel-alone-parts.ts";
 import { PanelEdge } from "./panel-edge.tsx";
 import type { PanelEdgeParts } from "./panel-edge-parts.ts";
-import { PanelTitle } from "./panel-title.tsx";
 import type { Parts } from "./parts.ts";
+import { SidePanelHeader } from "./side-panel-header.tsx";
+import type { SidePanelHeaderParts } from "./side-panel-header.tsx";
 import { panelWidth } from "./panel-width.ts";
 
-interface SidePanelParts extends Parts {
-  readonly label: string;
-  readonly detail: string;
-  readonly closeHref: string;
-  readonly closeLabel: string;
+interface SidePanelParts extends Parts, SidePanelHeaderParts {
   readonly edge: PanelEdgeParts | null;
-  readonly menu?: ActionMenuParts | null;
-  readonly alone?: PanelAloneParts | null;
-  readonly onClose?: (() => void) | null;
+  readonly onFiles?: FilesHandler | null;
 }
 
 interface SideLook {
@@ -39,42 +33,31 @@ function sideLook(alone: PanelAloneParts | null, edge: PanelEdgeParts | null): S
   return fitted;
 }
 
-interface AloneLinks {
-  readonly before: PanelAloneParts | null;
-  readonly after: PanelAloneParts | null;
-}
-
-const NO_LINKS: AloneLinks = { after: null, before: null };
-
-function aloneLinks(alone: PanelAloneParts | null): AloneLinks {
-  if (alone === null) {
-    return NO_LINKS;
-  }
-  if (alone.alone) {
-    return { after: null, before: alone };
-  }
-  return { after: alone, before: null };
-}
-
 export function SidePanel(parts: SidePanelParts): ReactNode {
   const alone = parts.alone ?? null;
   const look = sideLook(alone, parts.edge);
   const { edge } = look;
-  const { after, before } = aloneLinks(alone);
+  const handleClose = parts.onClose;
   return (
     <aside
       aria-label={parts.label}
-      className={`absolute inset-0 z-20 flex w-full flex-col bg-card md:relative md:shrink-0 md:border-l ${look.width}`}
+      className={`absolute inset-0 z-20 flex w-full flex-col bg-card outline-none md:relative md:shrink-0 md:border-l ${look.width}`}
       style={look.style}
+      tabIndex={-1}
     >
       {edge !== null && <PanelEdge edge={edge} />}
-      <header className="flex h-14 shrink-0 items-center gap-2 border-b px-5">
-        <PanelTitle detail={parts.detail} label={parts.label} menu={parts.menu ?? null} />
-        <PanelAloneLink link={before} />
-        <CloseLink href={parts.closeHref} label={parts.closeLabel} onFollow={parts.onClose ?? null} />
-        <PanelAloneLink link={after} />
-      </header>
-      {parts.children}
+      <SidePanelHeader
+        alone={alone}
+        closeHref={parts.closeHref}
+        closeLabel={parts.closeLabel}
+        detail={parts.detail}
+        label={parts.label}
+        menu={parts.menu}
+        onClose={handleClose}
+        title={parts.title}
+        titling={parts.titling}
+      />
+      <FileDrop onFiles={parts.onFiles ?? null}>{parts.children}</FileDrop>
     </aside>
   );
 }
