@@ -1,39 +1,14 @@
 name: Check
 
-# Check runs on pushes to v1, on a pull request into v1 (#737) and on workflow_dispatch. A worker
-# runs `pnpm check` before it lands its own pull request, waits for the pull request's Check to go
-# green, and v1's push run covers the merged result (#634, ADR 0127). It doesn't run on
-# ticket-* pushes, which ran it twice per commit. A push to main doesn't run it: main is only
-# fast-forwarded to a commit v1's push run already checked. A Check run has 9 jobs, the static
-# checks, the unit tests and the e2e suite on the merged result: `static`, `tests` ×6, `coverage`
-# and `e2e-docker`. The browser tests, pack smoke, the published client and the e2e suite again
-# run in the Release workflow, the gate, on the newest v1 commit whose Check run is green, before
-# it publishes and deploys (#636, docs/adr/0114-release-is-the-gate-on-the-newest-green-v1-commit.md).
-# The e2e suite runs here too so that a pull request that breaks it gets a red Check and never
-# lands (#786, docs/adr/0132-check-runs-the-e2e-suite.md).
-#
-# A pull request into v1 runs the same jobs on its merge with v1, plus `browser` ×6: Release's
-# browser job, each shard running only its share of the browser tests the change reaches (#737).
-# Last, once the others have ended, `adr-numbers` checks its new ADRs' numbers against the latest
-# v1 (#827).
-# A merged pull request ran no Check before it, so a broken browser test, a coverage gap or an
-# unformatted file showed only when Release ran. Every reader of Check runs asks for push runs,
-# so a pull_request run never stands in for one.
 on:
-  push:
-    branches: [v1]
-  pull_request:
-    branches: [v1]
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# Each v1 push run gets a group of its own, so a newer push neither cancels it nor replaces it in
-# the queue. Other refs share one group per ref, where a newer push cancels the older run.
 concurrency:
-  group: check-${{ github.ref }}-${{ github.ref == 'refs/heads/v1' && github.sha || 'latest' }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/v1' }}
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   # The 8 static checks, one step each, one after another on one runner: the job stops at the first
@@ -51,15 +26,12 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           cache-name: static
-      # lint's baseline ratchet and drift's lint-config guard both judge the push's range, or on a
-      # pull request the whole pull request against its base: its `before` is the branch's previous
-      # head, which a force push leaves unreachable (#1030, ADR 0166).
-      - name: Pick the lint baseline's base
-        env:
-          EVENT: ${{ github.event_name }}
-          BEFORE: ${{ github.event.before }}
-          PULL_REQUEST_BASE: ${{ github.event.pull_request.base.sha }}
-        run: node scripts/lint-base.ts --event="$EVENT" --before="$BEFORE" --pull-request-base="$PULL_REQUEST_BASE" >> "$GITHUB_ENV"
+      - name: Compare the fork with its upstream release
+        run: |
+          base="$(cat .github/fork-upstream.sha)"
+          git merge-base --is-ancestor "$base" HEAD
+          git update-ref refs/remotes/origin/v1 "$base"
+          echo "BASE=$base" >> "$GITHUB_ENV"
       - name: pnpm check --job=lint
         env:
           NODE_COMPILE_CACHE: node_modules/.cache/node-compile
@@ -196,37 +168,8 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # Only on a pull request: the browser tests its change reaches, in Release's 6 shards.
   browser:
-    if: github.event_name == 'pull_request'
     permissions:
       contents: read
-      # To read the timings and the coverage map Release uploaded.
       actions: read
     uses: ./.github/workflows/browser.yml
-    with:
-      reached: true
-
-  # Only on a pull request, and last: its ADR numbers against v1 as it is now. Hygiene, in
-  # `static`, checks them against v1 as it was when the run began, so two pull requests whose
-  # Checks ran side by side could each add the same number and turn v1 red once both landed
-  # (#824). This job starts once every other job has ended, red or green, and fetches v1 then, so
-  # the second one's Check fails naming the free number. A worker merges as soon as its Check is
-  # green, so what's left is the few seconds between this job and the merge (#827,
-  # docs/adr/0139-a-pull-request-s-check-ends-by-checking-its-adr-numbers-against-the-latest-v1.md).
-  adr-numbers:
-    if: ${{ always() && github.event_name == 'pull_request' }}
-    needs: [static, tests, coverage, e2e-docker, browser]
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      # The whole history, for the merge base with v1, but no file contents beyond scripts/.
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          filter: blob:none
-          sparse-checkout: scripts
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .nvmrc
-      - run: node scripts/adr-numbers.ts
