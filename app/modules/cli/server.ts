@@ -27,7 +27,7 @@
  * Bearer`), so they send no token at all, still name the harness, and `whoami`'s `source` is `proxy`; any other
  * `COOKOUT_AUTH` is refused with `usage` (mattpocock/cookout#340).
  *
- * `join` runs inside a harness session (Claude Code's `CLAUDE_CODE_SESSION_ID`, which its subagents share) and
+ * `join` runs inside a harness session (Claude Code's `CLAUDE_CODE_SESSION_ID` or Codex's `CODEX_THREAD_ID`) and
  * keeps the agent session token it was issued in a state file for that session and server, under
  * `COOKOUT_STATE_DIR` (default `$XDG_STATE_HOME/cookout`, then `~/.local/state/cookout`); the file's name is a hash.
  * It prints the agent, `created`, the times and the credential's `source`, never the token (mattpocock/cookout#145).

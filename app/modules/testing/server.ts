@@ -132,8 +132,9 @@ export { type SilentServer, silentServer } from "./lib/server/silent-server.ts";
 export { type ForwardingProxy, type ForwardingProxyOptions, forwardingProxy } from "./lib/server/forwarding-proxy.ts";
 export {
   type TwoSessions,
-  freshStateFolder,
+  afterReadingSession,
   agentSessionStateFiles,
+  freshStateFolder,
   twoSessions,
   writeAgentSessionStates,
 } from "./lib/server/agent-sessions.ts";

@@ -21,18 +21,21 @@ interface SavedTo {
 
 type OnFailure = (failure: CallFailure) => Effect.Effect<never, CallFailure>;
 
-function isAgentSessionEnded(code: CallFailureCode): boolean {
-  return code === agentSessionRevoked || code === agentSessionExpired;
+function isAgentSessionEnded({ code }: CallFailure): boolean {
+  return (
+    code === agentSessionRevoked || code === agentSessionExpired || code === "token_unknown" || code === "token_revoked"
+  );
 }
 
 function onAgentSessionEnded({ joined }: Joined): OnFailure {
   return (failure) =>
     Effect.gen(function* forgetEndedAgentSession() {
-      if (!isAgentSessionEnded(failure.code) || Option.isNone(joined)) {
+      if (!isAgentSessionEnded(failure) || Option.isNone(joined)) {
         return yield* Effect.fail(failure);
       }
-      yield* joined.value.file.remove;
-      const rejoin = `run \`cookout join --as ${joined.value.state.identity}\` to join again`;
+      const { file, state } = joined.value;
+      yield* file.forget(state.agentSessionToken);
+      const rejoin = `run \`cookout join --as ${state.identity}\` to join again`;
       return yield* Effect.fail({
         ...failure,
         message: `${failure.message} The stored agent session token was deleted; ${rejoin}.`,
@@ -54,4 +57,4 @@ function onSavedLoginEnded({ source, url }: SavedTo): OnFailure {
   };
 }
 
-export { type JoinedSession, onAgentSessionEnded, onSavedLoginEnded };
+export { type JoinedSession, isAgentSessionEnded, onAgentSessionEnded, onSavedLoginEnded };

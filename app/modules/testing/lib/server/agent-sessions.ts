@@ -1,4 +1,4 @@
-import { Array as Arr, Effect, FileSystem, Path } from "effect";
+import { Array as Arr, Effect, FileSystem, Path, Ref } from "effect";
 import type { TestCookoutService, TestIdentity } from "./cookout.ts";
 import type { CookoutClient } from "../../../sdk/index.ts";
 import type { Scope } from "effect";
@@ -51,4 +51,25 @@ function writeAgentSessionStates({ folder, text }: AgentSessionStateText): Effec
   }).pipe(Effect.orDie);
 }
 
-export { type TwoSessions, freshStateFolder, agentSessionStateFiles, twoSessions, writeAgentSessionStates };
+const afterReadingSession = Effect.fnUntraced(function* afterReadingSession(
+  session: string,
+  after: Effect.Effect<void>,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const pending = yield* Ref.make(true);
+  const checkFirstRead = Effect.asVoid(Effect.when(after, Ref.getAndSet(pending, false)));
+  function readFileString(file: string, encoding?: string): ReturnType<FileSystem.FileSystem["readFileString"]> {
+    const read = fs.readFileString(file, encoding);
+    return Effect.tap(read, () => Effect.when(checkFirstRead, Effect.succeed(file === session)));
+  }
+  return { ...fs, readFileString };
+});
+
+export {
+  type TwoSessions,
+  afterReadingSession,
+  agentSessionStateFiles,
+  freshStateFolder,
+  twoSessions,
+  writeAgentSessionStates,
+};

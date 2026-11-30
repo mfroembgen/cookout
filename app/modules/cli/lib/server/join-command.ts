@@ -113,8 +113,8 @@ const joinCommand: JoinCommand = Command.make(
     }),
 ).pipe(
   Command.withDescription(
-    "Join as an agent for this harness session, such as one Claude Code session and its subagents " +
-      "(CLAUDE_CODE_SESSION_ID). With your Login, --as name joins the agent you own by that name, or creates it " +
+    "Join as an agent for this harness session, keyed by CLAUDE_CODE_SESSION_ID in Claude Code or CODEX_THREAD_ID in Codex. " +
+      "With your Login, --as name joins the agent you own by that name, or creates it " +
       "(--display-name is required to create one, and refused otherwise), or owner/name; with COOKOUT_TOKEN, --as is the token's own agent; --code <code> joins the one agent a " +
       "single-use join code was made for, with no other credential; with none of these, --as name asks a person or the agent that " +
       "brought it in to approve, and is refused at once (agent_not_found) when no active agent has that name. The server issues an agent session token, kept " +

@@ -2,17 +2,16 @@ import type { AgentSessionStateFailure, AgentSessionStateFile, AgentSessionState
 import { Array as Arr, Effect, FileSystem, Function, Option, Path, Predicate, Schema, String as Str } from "effect";
 import type { CallFailure, ClientWithAgentSessionState } from "./adapters/sdk.ts";
 import type { HarnessSession, HarnessSessionId } from "../../../config/index.ts";
+import { REGISTRATION_SUFFIX, filesBeside } from "./agent-session-state.ts";
 import { identityNamePattern, isIdentityName } from "../../../identities/index.ts";
 import { joinPlace, toFailure } from "./adapters/sdk.ts";
+import type { Token } from "../../../identities/index.ts";
 import { baseUrlOf } from "../../../http/client.ts";
 import { createCookoutClient } from "../../../sdk/index.ts";
-import { filesBeside } from "./agent-session-state.ts";
 import { notJoined } from "./adapters/call-failure.ts";
 import { pathVariable } from "../../../config/server.ts";
 
 const SESSION_ID_PLACEHOLDER = "{session-id}";
-const REGISTRATION_SUFFIX = ".registration.json";
-const RUNNER_SUFFIX = ".runner.json";
 const DROPPED_SUFFIX = ".dropped.json";
 const PRETTY = 2;
 const NOTHING = {};
@@ -74,20 +73,43 @@ function registrationFor({
   });
 }
 
+interface JoinedForWake extends Omit<Filling, "wake"> {
+  readonly token: Token;
+}
+
+const sessionChanged: CallFailure = {
+  code: "agent_session_changed",
+  message: "The agent session changed. Run `cookout runner register` again for the current session.",
+};
+
+function joinedForWake({
+  file,
+  place,
+}: Pick<Registering, "file" | "place">): Effect.Effect<JoinedForWake, CallFailure> {
+  return Effect.gen(function* findJoinedAgent() {
+    const stored = yield* file.read;
+    const { harness, sessionId } = place;
+    if (Option.isNone(stored) || !Predicate.isString(harness) || !Predicate.isString(sessionId)) {
+      return yield* Effect.fail(notJoined);
+    }
+    const { agentSessionToken: token, identity: agent, url } = stored.value;
+    return { agent, harness, sessionId, token, url };
+  });
+}
+
 function register({
   file,
   place,
   wake,
 }: Registering): Effect.Effect<Registration, CallFailure, AgentSessionStateNeeds> {
   return Effect.gen(function* registerJoinedSession() {
-    const stored = yield* file.read;
-    const { harness, sessionId } = place;
-    if (Option.isNone(stored) || !Predicate.isString(harness) || !Predicate.isString(sessionId)) {
-      return yield* Effect.fail(notJoined);
-    }
-    const { identity, url } = stored.value;
-    const registration = yield* registrationFor({ agent: identity, harness, sessionId, url, wake });
+    const joined = yield* joinedForWake({ file, place });
+    const registration = yield* registrationFor({ ...joined, wake });
     const text = yield* Effect.orDie(encodeRegistration(registration));
+    const current = yield* file.read;
+    if (Option.isNone(current) || current.value.agentSessionToken !== joined.token) {
+      return yield* Effect.fail(sessionChanged);
+    }
     yield* file.beside(REGISTRATION_SUFFIX).write(text);
     yield* file.beside(DROPPED_SUFFIX).remove;
     return registration;
@@ -110,10 +132,6 @@ function registerHere(words: readonly string[]): Effect.Effect<Registration, Cal
       }),
     ),
   );
-}
-
-function forgetRegistration(file: AgentSessionStateFile): Effect.Effect<void, AgentSessionStateFailure> {
-  return Effect.andThen(file.beside(REGISTRATION_SUFFIX).remove, file.beside(RUNNER_SUFFIX).remove);
 }
 
 function notRegistered(agent: string): CallFailure {
@@ -182,17 +200,14 @@ function unregister(
     if (!Arr.isReadonlyArrayNonEmpty(found)) {
       return yield* Effect.fail(notRegistered(agent));
     }
-    yield* Effect.forEach(found, ({ file }) => forgetRegistration(file), { concurrency: 1, discard: true });
+    yield* Effect.forEach(found, ({ file }) => file.forgetRegistration, { concurrency: 1, discard: true });
     return { unregistered: agent };
   });
 }
 
 export {
   DROPPED_SUFFIX,
-  REGISTRATION_SUFFIX,
-  RUNNER_SUFFIX,
   SESSION_ID_PLACEHOLDER,
-  forgetRegistration,
   latestRegistration,
   opened,
   register,
@@ -202,4 +217,5 @@ export {
   unregister,
   wakeOf,
 };
+export { REGISTRATION_SUFFIX } from "./agent-session-state.ts";
 export type { RegisteredSession, Registration, Wake };

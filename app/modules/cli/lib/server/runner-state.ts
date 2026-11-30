@@ -1,13 +1,13 @@
 import type { AgentSessionStateFailure, AgentSessionStateFile, AgentSessionStateNeeds } from "./agent-session-state.ts";
 import { Array as Arr, DateTime, Effect, Option, Order, Predicate, Ref, Schema } from "effect";
-import { DROPPED_SUFFIX, RUNNER_SUFFIX, forgetRegistration, registeredSessions } from "./registrations.ts";
+import { DROPPED_SUFFIX, registeredSessions } from "./registrations.ts";
 import { IsoTimeSchema, isoTimeOf } from "../../../time/server.ts";
+import { RUNNER_SUFFIX, filesBeside } from "./agent-session-state.ts";
 import { lastRuns, runnerEvents } from "./runner-log.ts";
 import type { CallFailure } from "./adapters/sdk.ts";
 import type { LastRun } from "./runner-log.ts";
 import type { LiveDeliveryWarning } from "./live-delivery-seam.ts";
 import type { RegisteredSession } from "./registrations.ts";
-import { filesBeside } from "./agent-session-state.ts";
 import { isAlive } from "./process-alive.ts";
 import { liveDeliveryFor } from "./live-delivery-harnesses.ts";
 
@@ -120,7 +120,7 @@ function dropRegistration({ failure, registered }: Dropping): Effect.Effect<void
     const dropped = { agent, code: failure.code, directory, message: failure.message };
     const text = yield* Effect.orDie(encodeDropped({ ...dropped, droppedAt: isoTimeOf(now) }));
     yield* file.beside(DROPPED_SUFFIX).write(text);
-    yield* forgetRegistration(file);
+    yield* file.forgetRegistration;
   });
 }
 

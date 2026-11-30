@@ -9,6 +9,7 @@ type CallFailureCode =
   | "harness_missing"
   | "harness_session_missing"
   | "already_joined"
+  | "agent_session_changed"
   | "login_missing"
   | "token_login_gone"
   | "wake_run_no_login"

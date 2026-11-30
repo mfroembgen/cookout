@@ -8,8 +8,10 @@ import type {
   WakeBoard,
 } from "../../../testing/server.ts";
 import {
+  answer,
   boardAgent,
   commandLineServices,
+  eventsOfKind,
   fakeWakeCommand,
   joinWaking,
   mention,
@@ -142,6 +144,23 @@ it.effect("a registration removed while the folder watch misses it stops the run
     expect(result).toMatchObject({ exitCode: EXIT_SUCCESS });
     expect(Arr.drop(errors, ONE_RUN)).toStrictEqual([{ agent: "cormac", unregistered: true }]);
   }).pipe(Effect.provide([testCookout(), missedWatchServices])),
+);
+
+it.effect("a running runner drops a revoked token's registration while another agent stays connected", () =>
+  Effect.gen(function* dropRevokedRegistration() {
+    const on = yield* wakeBoard;
+    yield* joinWaking({ name: "brigid", on, settings: { log: "unused.log" } });
+    yield* joinWaking({ name: "cormac", on, settings: { log: "unused.log" } });
+    yield* answer(() => on.ada.client.deactivateIdentity("cormac"));
+    yield* startRunner({ COOKOUT_STATE_DIR: on.folder });
+    const events = yield* untilRunnerEvents({ agent: "cormac", on, type: "refusal" });
+    const status = yield* statusOf(on, ["--json"]);
+
+    expect(eventsOfKind({ agent: "cormac", type: "refusal" })(events)).toMatchObject([
+      { dropped: true, error: { code: "token_revoked" } },
+    ]);
+    expect(status).toMatchObject({ stdoutJson: { registrations: [{ agent: "brigid", state: "connected" }] } });
+  }).pipe(Effect.provide([testCookout(), commandLineServices])),
 );
 
 interface HalfWritten {

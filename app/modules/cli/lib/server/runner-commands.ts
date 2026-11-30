@@ -9,7 +9,7 @@ const wakeCommandArgument = Argument.String("wake-command").pipe(
   Argument.variadic(),
   Argument.withDescription(
     `The wake command's argv, after --, run with no shell. ${SESSION_ID_PLACEHOLDER} becomes this harness session's ID ` +
-      "(Claude Code's CLAUDE_CODE_SESSION_ID, the only harness that gives one today).",
+      "(CLAUDE_CODE_SESSION_ID in Claude Code or CODEX_THREAD_ID in Codex).",
   ),
 );
 

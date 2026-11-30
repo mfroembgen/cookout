@@ -8,7 +8,7 @@ import type { RegisteredSession } from "./registrations.ts";
 import type { RunPlace } from "./wake-run.ts";
 import { callClient } from "./adapters/sdk.ts";
 import { heedMentions } from "./runner-listening.ts";
-import { notJoined } from "./adapters/call-failure.ts";
+import { isAgentSessionEnded } from "./adapters/ended.ts";
 import { printErrorLine } from "./output.ts";
 import { saidFailed } from "./wake-run-failure.ts";
 import { wakeQueue } from "./wake-queue.ts";
@@ -24,12 +24,6 @@ interface Heeding {
   readonly keeper: Keeper;
   readonly queue: WakeQueue;
 }
-
-const endedSessionCodes: ReadonlySet<string> = new Set([
-  "agent_session_expired",
-  "agent_session_revoked",
-  notJoined.code,
-]);
 
 function presenceDuring(asAgent: ClientWithAgentSessionState, keeper: Keeper): During {
   const connected = keeper.set("connected");
@@ -86,7 +80,7 @@ function dropIfEnded(registered: RegisteredSession, failure: CallFailure): Effec
   const { exists } = registered.file.beside(REGISTRATION_SUFFIX);
   const drop = Effect.ignore(dropRegistration({ failure, registered }));
   const dropWhileRegistered = Effect.when(drop, Effect.orElseSucceed(exists, Function.constFalse));
-  const ended = Effect.succeed(endedSessionCodes.has(failure.code));
+  const ended = Effect.succeed(failure.code === "not_joined" || isAgentSessionEnded(failure));
   return Effect.map(Effect.when(dropWhileRegistered, ended), (dropped) => Option.isSome(Option.flatten(dropped)));
 }
 

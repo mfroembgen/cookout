@@ -1,12 +1,12 @@
-import type { AgentSessionStateFile, AgentSessionStateNeeds } from "../agent-session-state.ts";
+import type { AgentSessionState, AgentSessionStateFile, AgentSessionStateNeeds } from "../agent-session-state.ts";
 import type { CookoutConnection, HarnessSession } from "../../../../config/index.ts";
 import { Effect, Option, Predicate } from "effect";
 import { approvalInHarness, loginMissing, notJoined, unknownAuth, wakeRunNoLogin } from "./call-failure.ts";
 import { boardUrlOrEmpty, loginFor } from "../logins.ts";
 import { cookoutAuth, cookoutSession, cookoutToken, harnessEnvironment, isWakeRun } from "../../../../config/server.ts";
 import { harnessIn, harnessSessionIn } from "../../../../config/index.ts";
+import { isAgentSessionEnded, onAgentSessionEnded, onSavedLoginEnded } from "./ended.ts";
 import { noteIgnoredForProxy, throughProxy, toFailure, toFailureAt } from "./http.ts";
-import { onAgentSessionEnded, onSavedLoginEnded } from "./ended.ts";
 import type { CallFailure } from "./call-failure.ts";
 import type { CookoutClient } from "../../../../sdk/index.ts";
 import type { JoinedSession } from "./ended.ts";
@@ -226,14 +226,6 @@ function joinCredentialFor(env: CliEnvironment): Found {
   );
 }
 
-function withJoinClient<Value>(run: Run<Value>): Found<Value> {
-  return Effect.gen(function* callWithJoinCredential() {
-    const env = yield* cliEnvironment;
-    const credential = yield* joinCredentialFor(env);
-    return yield* runWith(env, credential, run);
-  });
-}
-
 function callClient<Value>(
   call: Call<Value>,
 ): (opened: ClientWithAgentSessionState) => Effect.Effect<Value, CallFailure> {
@@ -266,14 +258,29 @@ function callServerAsPerson<Value>(call: Call<Value>): Found<Value> {
 interface JoinPlace {
   readonly file: Option.Option<AgentSessionStateFile>;
   readonly place: HarnessSession;
+  readonly storedSessionLives: (state: AgentSessionState) => Found<boolean>;
   readonly url: string;
+  readonly withJoinClient: <Value>(run: Run<Value>) => Found<Value>;
+}
+
+function storedSessionLives(env: CliEnvironment, state: AgentSessionState): Found<boolean> {
+  const credential = given("agent session token", state.agentSessionToken);
+  const probe = callClient((client) => client.whoami());
+  const active = Effect.as(runWith(env, credential, probe), true);
+  return Effect.catchIf(active, isAgentSessionEnded, () => Effect.succeed(false));
 }
 
 const joinPlace: Effect.Effect<JoinPlace, CallFailure, AgentSessionStateNeeds> = Effect.gen(function* findJoinPlace() {
   const env = yield* cliEnvironment;
   const place = harnessSessionIn(env.markers);
   const file = yield* joinedSessionFile(place, env.url);
-  return { file, place, url: baseUrlOf(env.url) };
+  return {
+    file,
+    place,
+    storedSessionLives: (state) => storedSessionLives(env, state),
+    url: baseUrlOf(env.url),
+    withJoinClient: (run) => Effect.flatMap(joinCredentialFor(env), (credential) => runWith(env, credential, run)),
+  };
 });
 
 export {
@@ -286,7 +293,6 @@ export {
   callServerAsPerson,
   joinPlace,
   withClient,
-  withJoinClient,
 };
 export type { CallFailure } from "./call-failure.ts";
 export { toFailure } from "./http.ts";

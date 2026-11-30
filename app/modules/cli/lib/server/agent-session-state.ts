@@ -21,7 +21,8 @@ interface AgentSessionStateFile {
   readonly read: Effect.Effect<Option.Option<AgentSessionState>, AgentSessionStateFailure>;
   readonly write: (state: AgentSessionState) => Effect.Effect<void, AgentSessionStateFailure>;
   readonly beside: (suffix: string) => BesideFile;
-  readonly remove: Effect.Effect<void, AgentSessionStateFailure>;
+  readonly forget: (token: Token) => Effect.Effect<void, AgentSessionStateFailure>;
+  readonly forgetRegistration: Effect.Effect<void, AgentSessionStateFailure>;
 }
 
 interface BesideFile {
@@ -53,6 +54,8 @@ interface AgentSessionStateLocation {
 }
 
 const STATE_SUFFIX = ".json";
+const REGISTRATION_SUFFIX = ".registration.json";
+const RUNNER_SUFFIX = ".runner.json";
 const KEY_START = 0;
 const KEY_LENGTH = 32;
 const PRETTY = 2;
@@ -121,25 +124,17 @@ function writePrivately(
   location: AgentSessionStateLocation,
   { file, text }: { readonly file: string; readonly text: string },
 ): Effect.Effect<void, AgentSessionStateFailure> {
-  const { folder, fs } = location;
+  const { base, folder, fs } = location;
   return Effect.gen(function* writePrivateFile() {
     const suffix = yield* Random.nextInt;
     const temporary = `${file}.${String(suffix)}.tmp`;
+    yield* checkFolder({ folder: base, fs });
     yield* Effect.mapError(fs.makeDirectory(folder, { mode: PRIVATE_FOLDER, recursive: true }), failure);
     yield* checkFolders(location);
     yield* Effect.mapError(fs.writeFileString(temporary, `${text}\n`, { flag: "wx", mode: PRIVATE_FILE }), failure);
     yield* Effect.mapError(fs.chmod(temporary, PRIVATE_FILE), failure);
     yield* Effect.mapError(fs.rename(temporary, file), failure);
   });
-}
-
-function writeTo(
-  location: AgentSessionStateLocation,
-): (state: AgentSessionState) => Effect.Effect<void, AgentSessionStateFailure> {
-  return (state) =>
-    Effect.flatMap(Effect.orDie(encodeAgentSessionState(state)), (text) =>
-      writePrivately(location, { file: location.file, text }),
-    );
 }
 
 function withoutSuffix(file: string, suffix: string): string {
@@ -150,9 +145,7 @@ function besideAt(location: AgentSessionStateLocation): (suffix: string) => Besi
   return (suffix) => {
     const file = `${withoutSuffix(location.file, STATE_SUFFIX)}${suffix}`;
     const plain = fileBeside({ file, folder: location.folder, fs: location.fs });
-    function read<Value>(
-      schema: Schema.ConstraintCodec<Value, unknown>,
-    ): Effect.Effect<Option.Option<Value>, AgentSessionStateFailure> {
+    function read<Value>(schema: Codec<Value>): Effect.Effect<Option.Option<Value>, AgentSessionStateFailure> {
       const decode = Schema.decodeEffect(Schema.fromJsonString(schema));
       return Effect.flatMap(
         plain.readText,
@@ -187,11 +180,24 @@ function locationOf({
 }
 
 function fileAt(location: AgentSessionStateLocation): AgentSessionStateFile {
+  const { file, fs } = location;
+  const read = readFrom(location);
+  const beside = besideAt(location);
+  const forgetRegistration = Effect.andThen(beside(REGISTRATION_SUFFIX).remove, beside(RUNNER_SUFFIX).remove);
   return {
-    beside: besideAt(location),
-    read: readFrom(location),
-    remove: Effect.mapError(location.fs.remove(location.file, { force: true }), failure),
-    write: writeTo(location),
+    beside,
+    forget: (token: Token) =>
+      Effect.gen(function* forgetOnlyThisToken() {
+        const state = yield* read;
+        if (Option.isSome(state) && state.value.agentSessionToken === token) {
+          yield* forgetRegistration;
+          yield* Effect.mapError(fs.remove(file, { force: true }), failure);
+        }
+      }),
+    forgetRegistration,
+    read,
+    write: (state) =>
+      Effect.flatMap(Effect.orDie(encodeAgentSessionState(state)), (text) => writePrivately(location, { file, text })),
   };
 }
 
@@ -200,9 +206,7 @@ const noFolderToWriteIn: Effect.Effect<never, AgentSessionStateFailure> = Effect
   message: "Set HOME, XDG_STATE_HOME or COOKOUT_STATE_DIR so join has a folder to keep its agent session token in.",
 });
 
-function refuseWrite(): Effect.Effect<never, AgentSessionStateFailure> {
-  return noFolderToWriteIn;
-}
+const refuseWrite = Function.constant(noFolderToWriteIn);
 
 const nothingBeside: BesideFile = {
   exists: Effect.succeed(false),
@@ -214,8 +218,9 @@ const nothingBeside: BesideFile = {
 
 const noStateFolder: AgentSessionStateFile = {
   beside: Function.constant(nothingBeside),
+  forget: Function.constant(Effect.void),
+  forgetRegistration: Effect.void,
   read: Effect.succeedNone,
-  remove: Effect.void,
   write: refuseWrite,
 };
 
@@ -288,13 +293,6 @@ function stateJsonLines<Value>(schema: Codec<Value>): (text: string) => Effect.E
   };
 }
 
-export {
-  type AgentSessionState,
-  filesBeside,
-  stateJson,
-  stateJsonLines,
-  type AgentSessionStateFailure,
-  type AgentSessionStateFile,
-  type Needs as AgentSessionStateNeeds,
-  agentSessionStateFile,
-};
+export { REGISTRATION_SUFFIX, RUNNER_SUFFIX };
+export { filesBeside, stateJson, stateJsonLines, type Needs as AgentSessionStateNeeds, agentSessionStateFile };
+export type { AgentSessionState, AgentSessionStateFailure, AgentSessionStateFile };
